@@ -1,0 +1,123 @@
+"""REST API used by the React frontend."""
+import os
+import shutil
+import tempfile
+import threading
+from pathlib import Path
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+from workshop_agent.agent import claude_login
+from workshop_agent.db import database as db
+from workshop_agent.pipeline import run_pipeline
+from workshop_agent.server.auth import current_user
+
+router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
+
+_AUDIO_VIDEO = {".mp3", ".wav", ".m4a", ".mp4", ".mkv", ".webm", ".ogg", ".flac"}
+_lock = threading.Lock()  # one analysis at a time (Whisper is heavy)
+
+
+def _save(upload: UploadFile, folder: Path) -> Path:
+    dest = folder / Path(upload.filename or "upload").name
+    with dest.open("wb") as f:
+        shutil.copyfileobj(upload.file, f)
+    return dest
+
+
+def _job(name, recording, transcript, notes, scope, folder, mode):
+    with _lock:
+        try:
+            run_pipeline(name, recording, transcript, notes, scope, mode=mode)
+        except Exception:
+            pass  # status is already set to "failed" in the DB
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+@router.post("/workshops", status_code=202)
+async def create_workshop(
+    background: BackgroundTasks,
+    name: str = Form(...),
+    mode: str = Form("workshop"),
+    scope: str = Form(""),
+    recording: UploadFile | None = File(None),
+    transcript: UploadFile | None = File(None),
+    notes: list[UploadFile] = File(default_factory=list),
+):
+    if mode not in ("workshop", "meeting"):
+        raise HTTPException(400, "mode must be 'workshop' or 'meeting'")
+    if not recording and not transcript:
+        raise HTTPException(400, "Provide a recording or a transcript file")
+    if recording and Path(recording.filename or "").suffix.lower() not in _AUDIO_VIDEO:
+        raise HTTPException(400, "Unsupported recording type")
+
+    folder = Path(tempfile.mkdtemp(prefix="workshop_"))
+    rec = _save(recording, folder) if recording else None
+    tr = _save(transcript, folder) if transcript else None
+    note_paths = [_save(n, folder) for n in notes if n.filename]
+
+    db.init_db()
+    background.add_task(_job, name, rec, tr, note_paths, scope, folder, mode)
+    return {"accepted": True}  # the workshop row appears in GET /api/workshops once it starts
+
+
+@router.get("/claude/status")
+def claude_status():
+    if os.getenv("ANTHROPIC_API_KEY"):
+        return {"loggedIn": True, "detail": "Using the server's ANTHROPIC_API_KEY"}
+    return claude_login.status()
+
+
+@router.post("/claude/login")
+def claude_start_login():
+    try:
+        claude_login.login()
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+    return {"started": True, "message": "A browser tab opened - finish signing in to Claude, then press Check."}
+
+
+@router.get("/workshops")
+def list_workshops():
+    db.init_db()
+    return db.list_workshops()
+
+
+@router.get("/workshops/{wid}")
+def get_workshop(wid: int):
+    w = db.get_workshop(wid)
+    if not w:
+        raise HTTPException(404, "Workshop not found")
+    w["outputs"] = [
+        {"id": o["id"], "kind": o["kind"], "name": Path(o["path"]).name} for o in db.list_outputs(wid)
+    ]
+    return w
+
+
+@router.delete("/workshops/{wid}", status_code=204)
+def delete_workshop(wid: int):
+    w = db.get_workshop(wid)
+    if not w:
+        raise HTTPException(404, "Workshop not found")
+    if w["status"] in ("created", "transcribing", "analysing", "generating"):
+        raise HTTPException(409, "Still running")
+    for path in db.delete_workshop(wid):
+        Path(path).unlink(missing_ok=True)
+
+
+@router.get("/workshops/{wid}/analysis")
+def get_analysis(wid: int):
+    a = db.get_analysis(wid)
+    if a is None:
+        raise HTTPException(404, "Analysis not available")
+    return a
+
+
+@router.get("/workshops/{wid}/outputs/{oid}")
+def download_output(wid: int, oid: int):
+    for o in db.list_outputs(wid):
+        if o["id"] == oid and Path(o["path"]).is_file():
+            return FileResponse(o["path"], filename=Path(o["path"]).name)
+    raise HTTPException(404, "File not found")

@@ -1,0 +1,409 @@
+import { useCallback, useEffect, useState } from "react";
+import { claudeLogin, claudeStatus, createWorkshop, deleteWorkshop, downloadOutput, getAnalysis, getWorkshop, listWorkshops } from "./api.js";
+import { authEnabled, msal, signIn, signOut } from "./auth.js";
+
+const RUNNING = ["created", "transcribing", "analysing", "generating"];
+
+const MODES = {
+  workshop: {
+    label: "Workshop analysis",
+    blurb: "Workshop material / recording / transcript → KDD catalogue, action items, risks & dependencies",
+  },
+  meeting: {
+    label: "Common meeting",
+    blurb: "Recording / transcript → minutes of meeting (MoM) and action items",
+  },
+};
+
+function ClaudeGate({ onReady }) {
+  const [st, setSt] = useState(null);
+  const [msg, setMsg] = useState("");
+
+  const check = useCallback(
+    () =>
+      claudeStatus()
+        .then((s) => { setSt(s); if (s.loggedIn) onReady(s); })
+        .catch(() => setSt({ loggedIn: false, detail: "Server unreachable" })),
+    [onReady]
+  );
+  useEffect(() => {
+    check();
+    const t = setInterval(check, 3000); // pick up the sign-in as soon as it completes in the browser
+    return () => clearInterval(t);
+  }, [check]);
+
+  const signIn = async () => {
+    try { setMsg((await claudeLogin()).message); } catch (e) { setMsg(e.message); }
+  };
+
+  return (
+    <div className="gate card">
+      <h1>Workshop Analysis Agent</h1>
+      <p>{st ? st.detail : "Checking your Claude sign-in..."}</p>
+      {st && !st.loggedIn && <button onClick={signIn}>Sign in to Claude</button>}
+      {msg && <p className="muted">{msg}</p>}
+    </div>
+  );
+}
+
+function ModePicker({ onPick }) {
+  return (
+    <div className="card">
+      <h2>What would you like to do?</h2>
+      <div className="modes">
+        {Object.entries(MODES).map(([key, m]) => (
+          <button key={key} className="mode" onClick={() => onPick(key)}>
+            <strong>{m.label}</strong>
+            <span>{m.blurb}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
+  const isWorkshop = mode === "workshop";
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState("");
+  const [recording, setRecording] = useState(null);
+  const [transcript, setTranscript] = useState(null);
+  const [notes, setNotes] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const locked = busy || running; // block all inputs while uploading or while a run is in progress
+
+  const submit = async (e) => {
+    e.preventDefault();
+    const formEl = e.target;
+    setError("");
+    const form = new FormData();
+    form.append("name", name);
+    form.append("mode", mode);
+    if (isWorkshop) form.append("scope", scope);
+    if (recording) form.append("recording", recording);
+    if (transcript) form.append("transcript", transcript);
+    if (isWorkshop) notes.forEach((n) => form.append("notes", n));
+    setBusy(true);
+    try {
+      await createWorkshop(form);
+      setName("");
+      setScope("");
+      setRecording(null);
+      setTranscript(null);
+      setNotes([]);
+      formEl.reset();
+      onStarted();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="card" onSubmit={submit}>
+      <h2 className="mode-head">
+        <select
+          className="mode-select"
+          value={mode}
+          disabled={locked}
+          onChange={(e) => onChangeMode(e.target.value)}
+          aria-label="Type"
+        >
+          {Object.entries(MODES).map(([key, m]) => (
+            <option key={key} value={key}>{m.label}</option>
+          ))}
+        </select>
+      </h2>
+      <label>
+        Name
+        <input disabled={locked} required value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      {isWorkshop && (
+        <label>
+          Scope items (e.g. BD6, J45)
+          <input disabled={locked} value={scope} onChange={(e) => setScope(e.target.value)} />
+        </label>
+      )}
+      <label>
+        Recording (audio/video)
+        <input disabled={locked} type="file" accept="audio/*,video/*" onChange={(e) => setRecording(e.target.files[0] || null)} />
+      </label>
+      <label>
+        ...or transcript (.txt)
+        <input disabled={locked} type="file" accept=".txt" onChange={(e) => setTranscript(e.target.files[0] || null)} />
+      </label>
+      {isWorkshop && (
+        <label>
+          Workshop material (decks, notes, optional)
+          <input disabled={locked} type="file" multiple onChange={(e) => setNotes([...e.target.files])} />
+        </label>
+      )}
+      {error && <p className="error">{error}</p>}
+      <button disabled={locked || !name || (!recording && !transcript)}>
+        {(busy || running) && <span className="spinner" />}
+        {busy ? "Uploading..." : running ? "Processing..." : isWorkshop ? "Analyse" : "Create MoM"}
+      </button>
+      {running && !busy && <p className="muted">A run is in progress. Select it in the list to follow its status.</p>}
+    </form>
+  );
+}
+
+function Section({ title, items }) {
+  if (!Array.isArray(items) || !items.length || typeof items[0] !== "object") return null;
+  const cols = Object.keys(items[0]);
+  return (
+    <section>
+      <h3>
+        {title} ({items.length})
+      </h3>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              {cols.map((c) => (
+                <th key={c}>{c.replace(/_/g, " ")}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((row, i) => (
+              <tr key={i}>
+                {cols.map((c) => (
+                  <td key={c}>{String(row[c] ?? "")}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Detail({ id, onClose }) {
+  const [w, setW] = useState(null);
+  const [analysis, setAnalysis] = useState(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0); // bump to retry
+
+  useEffect(() => {
+    let alive = true;
+    let timer;
+    const load = async () => {
+      const wk = await getWorkshop(id);
+      if (!alive) return;
+      setW(wk);
+      if (wk.status === "done") {
+        const a = await getAnalysis(id).catch(() => null);
+        if (alive) {
+          setAnalysis(a);
+          if (!a) setError("The analysis for this run could not be loaded.");
+        }
+      } else if (RUNNING.includes(wk.status)) {
+        timer = setTimeout(() => load().catch((e) => alive && setError(e.message)), 2000);
+      }
+    };
+    setW(null);
+    setAnalysis(null);
+    setError("");
+    load().catch((e) => alive && setError(e.message || "Could not load this run"));
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [id, attempt]);
+
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="panel" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-head">
+          <h2>
+            {w ? w.name : "Loading..."} {w && <span className={`badge ${w.status}`}>{w.status}</span>}
+          </h2>
+          <button className="close" title="Close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+
+        {!w && !error && <p><span className="spinner dark" /> Loading run details...</p>}
+        {error && (
+          <p className="error">
+            {error}{" "}
+            <button className="secondary" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
+          </p>
+        )}
+        {w && RUNNING.includes(w.status) && <p><span className="spinner dark" /> Working... this panel updates automatically.</p>}
+        {w && w.status === "failed" && <p className="error">This run failed, so there are no results.</p>}
+        {w && w.outputs.length > 0 && (
+          <p className="downloads">
+            {w.outputs.map((o) => (
+              <a
+                key={o.id}
+                href="#"
+                onClick={(e) => {
+                  e.preventDefault();
+                  downloadOutput(w.id, o.id, o.name).catch((err) => alert(err.message));
+                }}
+              >
+                Download {o.name}
+              </a>
+            ))}
+          </p>
+        )}
+        {analysis?.summary && (
+          <section>
+            <h3>{analysis.summary.title}</h3>
+            {Object.entries(analysis.summary).map(([k, v]) =>
+              Array.isArray(v) && v.length ? (
+                <div key={k}>
+                  <h4>{k.replace(/_/g, " ")}</h4>
+                  <ul className="plain">{v.map((item, i) => <li key={i}>{String(item)}</li>)}</ul>
+                </div>
+              ) : null
+            )}
+          </section>
+        )}
+        {analysis &&
+          Object.entries(analysis).map(([k, v]) => <Section key={k} title={k.replace(/_/g, " ")} items={v} />)}
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [ready, setReady] = useState(!authEnabled);
+  const [account, setAccount] = useState(null);
+
+  useEffect(() => {
+    if (!authEnabled) return;
+    msal
+      .initialize()
+      .then(() => msal.handleRedirectPromise())
+      .then((r) => {
+        const acc = r?.account || msal.getAllAccounts()[0] || null;
+        if (acc) msal.setActiveAccount(acc);
+        setAccount(acc);
+        setReady(true);
+      })
+      .catch(() => setReady(true));
+  }, []);
+
+  if (!ready) return <div className="card">Signing in...</div>;
+  if (authEnabled && !account) {
+    return (
+      <div className="card login">
+        <h1>Workshop Analysis Agent</h1>
+        <button onClick={signIn}>Sign in with Microsoft</button>
+      </div>
+    );
+  }
+  return <Main account={account} />;
+}
+
+function Main({ account }) {
+  const [claude, setClaude] = useState(null);
+  const [workshops, setWorkshops] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [mode, setMode] = useState(null);
+  const [clearing, setClearing] = useState(false);
+
+  const refresh = useCallback(() => listWorkshops().then(setWorkshops).catch(() => {}), []);
+
+  useEffect(() => {
+    if (!claude) return;
+    refresh();
+    const t = setInterval(refresh, 3000);
+    return () => clearInterval(t);
+  }, [claude, refresh]);
+
+  if (!claude) return <ClaudeGate onReady={setClaude} />;
+
+  // Show only the runs of the selected type; with no type chosen yet, show everything.
+  const visible = mode ? workshops.filter((w) => w.mode === mode) : workshops;
+  const deletable = workshops.filter((w) => ["done", "failed"].includes(w.status)); // all types; never touch running ones
+
+  const clearAll = async () => {
+    const failed = deletable.filter((w) => w.status === "failed").length;
+    const done = deletable.length - failed;
+    if (!confirm(`Delete ${done} successful and ${failed} failed runs (all types)? This also removes their generated files and cannot be undone.`)) return;
+    setClearing(true);
+    const results = await Promise.allSettled(deletable.map((w) => deleteWorkshop(w.id)));
+    setClearing(false);
+    if (deletable.some((w) => w.id === selected)) setSelected(null);
+    await refresh();
+    const errors = results.filter((r) => r.status === "rejected").length;
+    if (errors) alert(`${errors} run(s) could not be deleted.`);
+  };
+
+  return (
+    <div className="page">
+      <header>
+        <h1>Workshop Analysis Agent</h1>
+        <span className="user">
+          {claude.detail}
+          {account && (
+            <>
+              {" · "}
+              {account.name || account.username} <button onClick={signOut}>Sign out</button>
+            </>
+          )}
+        </span>
+      </header>
+
+      {mode ? (
+        <NewWorkshop key={mode} mode={mode} running={workshops.some((w) => RUNNING.includes(w.status))} onStarted={() => setTimeout(refresh, 500)} onChangeMode={setMode} />
+      ) : (
+        <ModePicker onPick={setMode} />
+      )}
+
+      <div className="card">
+        <div className="list-head">
+          <h2>Previous runs{mode ? ` - ${MODES[mode].label}` : ""}</h2>
+          <button className="danger" disabled={!deletable.length || clearing} onClick={clearAll}>
+            {clearing ? "Deleting..." : `Clear all (${deletable.length})`}
+          </button>
+        </div>
+        <ul>
+          {visible.map((x) => (
+            <li key={x.id} className={x.id === selected ? "active" : ""} onClick={() => setSelected(x.id)}>
+              <span className="name">
+                {x.name}
+                <small className="muted">{MODES[x.mode]?.label} · {x.created_at.slice(0, 16).replace("T", " ")}</small>
+              </span>
+              <span className="row-end">
+                <span className={`badge ${x.status}`}>{x.status}</span>
+                {["done", "failed"].includes(x.status) && (
+                  <button
+                    className="del"
+                    title="Delete"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!confirm(`Delete "${x.name}"?`)) return;
+                      deleteWorkshop(x.id)
+                        .then(() => { if (selected === x.id) setSelected(null); refresh(); })
+                        .catch((err) => alert(err.message));
+                    }}
+                  >
+                    x
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+          {!visible.length && <li className="muted">None yet</li>}
+        </ul>
+      </div>
+
+      {selected && <Detail id={selected} onClose={() => setSelected(null)} />}
+    </div>
+  );
+}

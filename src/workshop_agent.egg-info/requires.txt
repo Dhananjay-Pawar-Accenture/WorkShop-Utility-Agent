@@ -1,0 +1,17 @@
+anthropic
+a2a-sdk[fastapi]
+fastapi
+uvicorn
+python-multipart
+pyjwt[crypto]
+faster-whisper
+av<17,>=14
+python-docx
+python-pptx
+openpyxl
+pypdf
+presidio-analyzer
+presidio-anonymizer
+
+[dev]
+pytest

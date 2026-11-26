@@ -1,0 +1,155 @@
+import argparse
+import json
+import os
+from pathlib import Path
+
+import anthropic
+
+from workshop_agent.config import settings
+from workshop_agent.outputs.templates import ACTION_COLUMNS, KDD_COLUMNS, RISK_COLUMNS
+
+STR = {"type": "string"}
+
+
+def _list(props: dict) -> dict:
+    return {
+        "type": "array",
+        "items": {"type": "object", "properties": props, "required": list(props)},
+    }
+
+
+def _strings(*names: str) -> dict:
+    return {n: {"type": "array", "items": STR} for n in names}
+
+
+def _summary(*lists: str) -> dict:
+    return {
+        "type": "object",
+        "properties": {"title": STR, **_strings(*lists)},
+        "required": ["title", *lists],
+    }
+
+
+_ACTIONS = _list({c[1]: STR for c in ACTION_COLUMNS})
+_KDDS = _list({c[1]: STR for c in KDD_COLUMNS})
+_RISKS = _list({c[1]: STR for c in RISK_COLUMNS})
+
+
+def _tool(description: str, props: dict) -> dict:
+    return {
+        "name": "record_analysis",
+        "description": description,
+        "input_schema": {"type": "object", "properties": props, "required": list(props)},
+    }
+
+
+TOOLS = {
+    "workshop": _tool(
+        "Record the structured analysis of a SAP workshop.",
+        {
+            "summary": _summary("agenda", "attendees", "outcomes"),
+            "kdds": _KDDS,
+            "action_items": _ACTIONS,
+            "risks_dependencies": _RISKS,
+        },
+    ),
+    "meeting": _tool(
+        "Record the minutes of a meeting.",
+        {
+            "summary": _summary("agenda", "attendees", "key_points", "decisions"),
+            "action_items": _ACTIONS,
+        },
+    ),
+}
+ANALYSIS_TOOL = TOOLS["workshop"]  # kept for backward compatibility
+
+_COMMON_RULES = """- Use ONLY what is in the provided material. Never invent owners, dates, or decisions.
+- If an owner or due date is not stated, use "Not stated".
+- Every item must carry the [mm:ss] timestamp where it was discussed (if the source has none, "Not stated").
+- Use short sequential ids: A1.. for actions.
+Call the record_analysis tool exactly once with the full result."""
+
+SYSTEMS = {
+    "workshop": (
+        "You are a senior SAP solution architect analysing a workshop (transcript, recording notes "
+        "and workshop material).\nRules:\n" + _COMMON_RULES + "\n"
+        "- Key Design Decisions (KDD): only real decisions, ids K1... Fill every KDD field; use "
+        "'Not stated' when unknown. Status is Agreed, Proposed or Open.\n"
+        "- Risks & dependencies: ids D1.., type is Risk or Dependency."
+    ),
+    "meeting": (
+        "You are a professional meeting secretary writing Minutes of Meeting (MoM).\nRules:\n"
+        + _COMMON_RULES + "\n"
+        "- key_points: concise bullet per topic discussed. decisions: what was agreed."
+    ),
+}
+SYSTEM = SYSTEMS["workshop"]  # kept for backward compatibility
+
+
+def build_user_message(transcript: str, scope_items: str = "", notes: str = "") -> str:
+    return (
+        f"Scope items: {scope_items or 'None provided'}\n\n"
+        f"Workshop notes / deck text:\n{notes or 'None provided'}\n\n"
+        f"TRANSCRIPT:\n{transcript}"
+    )
+
+
+def _analyze_with_login(transcript: str, scope_items: str, notes: str, mode: str) -> dict:
+    """No API key: use the user's own Claude login (Claude Agent SDK) and ask for JSON."""
+    from workshop_agent.agent import claude_login
+
+    if not claude_login.status()["loggedIn"]:
+        raise RuntimeError("Not signed in to Claude. Use 'Sign in to Claude' in the app (or set ANTHROPIC_API_KEY).")
+    schema = json.dumps(TOOLS[mode]["input_schema"], indent=1)
+    prompt = (
+        build_user_message(transcript, scope_items, notes)
+        + "\n\nReturn ONLY one JSON object (no preamble, no code fences) that follows this JSON schema "
+        "exactly, with every required key present:\n" + schema
+    )
+    system = SYSTEMS[mode].replace("Call the record_analysis tool exactly once with the full result.",
+                                   "Reply with the full result as one JSON object.")
+    return {**claude_login.ask_json(prompt, system, settings.claude_login_model), "mode": mode}
+
+
+def analyze(transcript: str, scope_items: str = "", notes: str = "", mode: str = "workshop") -> dict:
+    if mode not in TOOLS:
+        raise ValueError(f"Unknown mode: {mode}")
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        return _analyze_with_login(transcript, scope_items, notes, mode)
+    client = anthropic.Anthropic()
+    resp = client.messages.create(
+        model=settings.claude_model,
+        max_tokens=16000,
+        system=SYSTEMS[mode],
+        tools=[TOOLS[mode]],
+        tool_choice={"type": "tool", "name": "record_analysis"},
+        messages=[{"role": "user", "content": build_user_message(transcript, scope_items, notes)}],
+    )
+    for block in resp.content:
+        if block.type == "tool_use":
+            return {**block.input, "mode": mode}
+    raise RuntimeError("Claude did not return an analysis")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("transcript", help="path to the transcript .txt file")
+    ap.add_argument("--scope", default="", help='scope items, e.g. "BD6, J45"')
+    ap.add_argument("--notes", default="", help="path to a notes/deck file (optional)")
+    args = ap.parse_args()
+
+    from workshop_agent.readers.documents import read_any
+
+    src = Path(args.transcript)
+    notes = read_any(args.notes) if args.notes else ""
+    result = analyze(src.read_text(encoding="utf-8"), args.scope, notes)
+
+    settings.output_dir.mkdir(parents=True, exist_ok=True)
+    out = settings.output_dir / f"{src.stem.replace('_transcript', '')}_analysis.json"
+    out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Saved: {out}")
+    print({k: len(v) for k, v in result.items() if isinstance(v, list)})
+
+
+if __name__ == "__main__":
+    main()

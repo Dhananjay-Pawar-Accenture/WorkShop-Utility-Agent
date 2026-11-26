@@ -1,0 +1,24 @@
+{
+  "summary": {
+    "title": "Order to Cash Workshop",
+    "agenda": ["Sales order processing (BD6)", "Credit management", "Billing interface"],
+    "attendees": ["Priya (Sales)", "Rahul (Finance)"],
+    "outcomes": ["Standard credit check adopted for BD6", "Pricing procedure to be confirmed", "Billing interface still undefined"]
+  },
+  "action_items": [
+    {"id": "A1", "description": "Confirm the pricing procedure", "owner": "Priya", "due_date": "Next Friday", "timestamp": "00:07"}
+  ],
+  "open_issues": [
+    {"id": "I1", "description": "Ownership of customer master data cleanup is undecided", "owner": "Not stated", "timestamp": "00:13"}
+  ],
+  "requirements": [
+    {"id": "R1", "detail": "Automatic credit check on sales order creation", "process_step": "Sales order processing", "l3_l4_tag": "BD6", "fit_gap": "Fit", "moscow": "Must", "solution_type": "Standard", "timestamp": "00:07"},
+    {"id": "R2", "detail": "Customer-specific pricing procedure", "process_step": "Pricing", "l3_l4_tag": "BD6", "fit_gap": "Unclear", "moscow": "Should", "solution_type": "Unclear", "timestamp": "00:07"}
+  ],
+  "kdds": [
+    {"id": "K1", "detail": "Use the standard credit check for BD6", "rationale": "Meets the credit control requirement without custom code", "decided_by": "Workshop attendees", "timestamp": "00:07"}
+  ],
+  "risks_dependencies": [
+    {"id": "D1", "type": "Dependency", "description": "Interface to the legacy billing system is not yet defined", "timestamp": "00:20"}
+  ]
+}
