@@ -1,0 +1,210 @@
+import time
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+
+from workshop_agent.config import settings
+from workshop_agent.db import database as db
+from workshop_agent.server import api, auth
+from workshop_agent.server.app import create_app
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "db_path", tmp_path / "t.db")
+    monkeypatch.delenv("AAD_TENANT_ID", raising=False)
+    monkeypatch.delenv("WORKSHOP_AGENT_TOKEN", raising=False)
+    calls = []
+    monkeypatch.setattr(api, "run_pipeline", lambda *a, **k: calls.append((a, k)))
+    c = TestClient(create_app())
+    c.calls = calls
+    return c
+
+
+def _txt(name="t.txt", body=b"[00:01] hello"):
+    return {"transcript": (name, body, "text/plain")}
+
+
+# ---------- creating runs ----------
+def test_create_meeting_and_workshop_pass_mode(client):
+    for mode in ("meeting", "workshop"):
+        r = client.post("/api/workshops", data={"name": "x", "mode": mode}, files=_txt())
+        assert r.status_code == 202
+    assert [c[1]["mode"] for c in client.calls] == ["meeting", "workshop"]
+
+
+def test_run_row_exists_immediately_and_is_reused_by_pipeline(client):
+    r = client.post("/api/workshops", data={"name": "Q", "mode": "meeting"}, files=_txt())
+    wid = r.json()["id"]
+    row = client.get(f"/api/workshops/{wid}").json()
+    assert row["status"] == "created" and row["mode"] == "meeting"
+    assert client.calls[0][1]["workshop_id"] == wid  # pipeline reuses this row, no duplicate
+
+
+def test_default_mode_is_workshop(client):
+    client.post("/api/workshops", data={"name": "x"}, files=_txt())
+    assert client.calls[0][1]["mode"] == "workshop"
+
+
+def test_rejects_bad_mode(client):
+    r = client.post("/api/workshops", data={"name": "x", "mode": "bogus"}, files=_txt())
+    assert r.status_code == 400 and not client.calls
+
+
+def test_requires_recording_or_transcript(client):
+    assert client.post("/api/workshops", data={"name": "x", "mode": "meeting"}).status_code == 400
+
+
+def test_rejects_unsupported_recording_type(client):
+    r = client.post("/api/workshops", data={"name": "x"},
+                    files={"recording": ("evil.exe", b"MZ", "application/octet-stream")})
+    assert r.status_code == 400 and not client.calls
+
+
+def test_requires_name(client):
+    assert client.post("/api/workshops", files=_txt()).status_code == 422
+
+
+def test_path_traversal_filename_is_flattened(client):
+    client.post("/api/workshops", data={"name": "x"},
+                files={"transcript": ("../../evil.txt", b"hi", "text/plain")})
+    transcript_path = client.calls[0][0][2]
+    assert transcript_path.name == "evil.txt"  # directory parts stripped
+
+
+# ---------- listing / reading ----------
+def test_list_get_and_404(client):
+    db.init_db()
+    wid = db.create_workshop("A", "", "", "meeting")
+    rows = client.get("/api/workshops").json()
+    assert rows[0]["mode"] == "meeting" and rows[0]["id"] == wid
+    assert client.get(f"/api/workshops/{wid}").json()["outputs"] == []
+    assert client.get("/api/workshops/999").status_code == 404
+    assert client.get(f"/api/workshops/{wid}/analysis").status_code == 404
+
+
+def test_download_output(client, tmp_path):
+    db.init_db()
+    wid = db.create_workshop("A")
+    f = tmp_path / "r.docx"
+    f.write_bytes(b"data")
+    db.add_output(wid, "docx", str(f))
+    oid = client.get(f"/api/workshops/{wid}").json()["outputs"][0]["id"]
+    r = client.get(f"/api/workshops/{wid}/outputs/{oid}")
+    assert r.status_code == 200 and r.content == b"data"
+    assert client.get(f"/api/workshops/{wid}/outputs/9999").status_code == 404
+
+
+# ---------- deleting ----------
+@pytest.mark.parametrize("status", ["done", "failed"])
+def test_finished_runs_can_be_deleted_with_files(client, tmp_path, status):
+    db.init_db()
+    wid = db.create_workshop("A")
+    f = tmp_path / "r.docx"
+    f.write_bytes(b"x")
+    db.add_output(wid, "docx", str(f))
+    db.set_status(wid, status)
+    assert client.delete(f"/api/workshops/{wid}").status_code == 204
+    assert client.get(f"/api/workshops/{wid}").status_code == 404
+    assert not f.exists()
+
+
+@pytest.mark.parametrize("status", ["created", "transcribing", "analysing", "generating"])
+def test_in_progress_runs_cannot_be_deleted(client, status):
+    db.init_db()
+    wid = db.create_workshop("A")
+    db.set_status(wid, status)
+    assert client.delete(f"/api/workshops/{wid}").status_code == 409
+    assert client.get(f"/api/workshops/{wid}").status_code == 200
+
+
+def test_startup_marks_orphaned_runs_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "db_path", tmp_path / "o.db")
+    db.init_db()
+    a, b = db.create_workshop("A"), db.create_workshop("B")
+    db.set_status(a, "analysing")
+    db.set_status(b, "done")
+    create_app()
+    assert db.get_workshop(a)["status"] == "failed"
+    assert db.get_workshop(b)["status"] == "done"
+
+
+def test_old_database_without_mode_column_is_migrated(tmp_path, monkeypatch):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE workshops (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+                "recording_path TEXT, scope_items TEXT DEFAULT '', status TEXT DEFAULT 'created', "
+                "created_at TEXT NOT NULL)")
+    con.execute("INSERT INTO workshops (name, created_at) VALUES ('old','2026-01-01')")
+    con.commit()
+    con.close()
+    monkeypatch.setattr(settings, "db_path", path)
+    db.init_db()
+    assert db.list_workshops()[0]["mode"] == "workshop"
+
+
+# ---------- claude login routes ----------
+def test_claude_status_and_login_routes(client, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(api.claude_login, "status", lambda: {"loggedIn": True, "detail": "ok"})
+    assert client.get("/api/claude/status").json() == {"loggedIn": True, "detail": "ok"}
+    started = []
+    monkeypatch.setattr(api.claude_login, "login", lambda: started.append(1))
+    assert client.post("/api/claude/login").json()["started"] is True and started
+    monkeypatch.setattr(api.claude_login, "login", lambda: (_ for _ in ()).throw(RuntimeError("no cli")))
+    assert client.post("/api/claude/login").status_code == 500
+
+
+def test_claude_status_with_api_key(client, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    assert client.get("/api/claude/status").json()["loggedIn"] is True
+
+
+# ---------- Entra token validation ----------
+@pytest.fixture
+def secured(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "db_path", tmp_path / "s.db")
+    monkeypatch.setenv("AAD_TENANT_ID", "tid")
+    monkeypatch.setenv("AAD_CLIENT_ID", "cid")
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    class FakeJwks:
+        def get_signing_key_from_jwt(self, _t):
+            return type("K", (), {"key": key.public_key()})()
+
+    monkeypatch.setattr(auth, "_jwks", FakeJwks())
+
+    def token(**over):
+        claims = {"aud": "api://cid", "iss": "https://login.microsoftonline.com/tid/v2.0",
+                  "exp": time.time() + 300}
+        claims.update(over)
+        return jwt.encode(claims, key, algorithm="RS256", headers={"kid": "x"})
+
+    c = TestClient(create_app())
+    c.token = token
+    return c
+
+
+def _bearer(t):
+    return {"Authorization": f"Bearer {t}"}
+
+
+def test_auth_accepts_valid_token(secured):
+    assert secured.get("/api/workshops", headers=_bearer(secured.token())).status_code == 200
+
+
+@pytest.mark.parametrize("override", [
+    {"aud": "other"}, {"iss": "https://evil"}, {"exp": time.time() - 10},
+])
+def test_auth_rejects_bad_tokens(secured, override):
+    assert secured.get("/api/workshops", headers=_bearer(secured.token(**override))).status_code == 401
+
+
+def test_auth_rejects_missing_and_garbage(secured):
+    assert secured.get("/api/workshops").status_code == 401
+    assert secured.get("/api/workshops", headers=_bearer("garbage")).status_code == 401
+    assert secured.post("/api/claude/login").status_code == 401

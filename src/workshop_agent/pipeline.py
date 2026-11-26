@@ -28,6 +28,7 @@ def run_pipeline(
     analysis_file=None,
     on_stage=None,
     mode: str = "workshop",
+    workshop_id: int | None = None,
 ) -> dict:
     """Run the full workshop analysis. analysis_file skips the Claude call (for testing).
 
@@ -39,7 +40,7 @@ def run_pipeline(
             on_stage(key)
 
     db.init_db()
-    wid = db.create_workshop(name, str(recording or transcript_file or ""), scope_text, mode)
+    wid = workshop_id or db.create_workshop(name, str(recording or transcript_file or ""), scope_text, mode)
     try:
         if transcript_file:
             transcript = Path(transcript_file).read_text(encoding="utf-8")

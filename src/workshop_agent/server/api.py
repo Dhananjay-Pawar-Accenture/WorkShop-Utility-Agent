@@ -26,10 +26,10 @@ def _save(upload: UploadFile, folder: Path) -> Path:
     return dest
 
 
-def _job(name, recording, transcript, notes, scope, folder, mode):
+def _job(name, recording, transcript, notes, scope, folder, mode, workshop_id):
     with _lock:
         try:
-            run_pipeline(name, recording, transcript, notes, scope, mode=mode)
+            run_pipeline(name, recording, transcript, notes, scope, mode=mode, workshop_id=workshop_id)
         except Exception:
             pass  # status is already set to "failed" in the DB
         finally:
@@ -59,8 +59,10 @@ async def create_workshop(
     note_paths = [_save(n, folder) for n in notes if n.filename]
 
     db.init_db()
-    background.add_task(_job, name, rec, tr, note_paths, scope, folder, mode)
-    return {"accepted": True}  # the workshop row appears in GET /api/workshops once it starts
+    # Create the row now so a queued run is visible immediately (status 'created').
+    wid = db.create_workshop(name, str(rec or tr or ""), scope, mode)
+    background.add_task(_job, name, rec, tr, note_paths, scope, folder, mode, wid)
+    return {"accepted": True, "id": wid}
 
 
 @router.get("/claude/status")

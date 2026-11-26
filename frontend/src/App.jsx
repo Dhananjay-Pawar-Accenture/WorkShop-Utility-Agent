@@ -94,7 +94,7 @@ function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
       setTranscript(null);
       setNotes([]);
       formEl.reset();
-      onStarted();
+      await onStarted(); // stay busy until the list shows the new run, so the form never unlocks in between
     } catch (err) {
       setError(err.message);
     } finally {
@@ -360,7 +360,7 @@ function Main({ account }) {
       </header>
 
       {mode ? (
-        <NewWorkshop key={mode} mode={mode} running={workshops.some((w) => RUNNING.includes(w.status))} onStarted={() => setTimeout(refresh, 500)} onChangeMode={setMode} />
+        <NewWorkshop key={mode} mode={mode} running={workshops.some((w) => RUNNING.includes(w.status))} onStarted={refresh} onChangeMode={setMode} />
       ) : (
         <ModePicker onPick={setMode} />
       )}
