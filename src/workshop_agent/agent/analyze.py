@@ -61,7 +61,6 @@ TOOLS = {
         },
     ),
 }
-ANALYSIS_TOOL = TOOLS["workshop"]  # kept for backward compatibility
 
 _COMMON_RULES = """- Use ONLY what is in the provided material. Never invent owners, dates, or decisions.
 - If an owner or due date is not stated, use "Not stated".
@@ -83,7 +82,6 @@ SYSTEMS = {
         "- key_points: concise bullet per topic discussed. decisions: what was agreed."
     ),
 }
-SYSTEM = SYSTEMS["workshop"]  # kept for backward compatibility
 
 
 def build_user_message(transcript: str, scope_items: str = "", notes: str = "") -> str:

@@ -26,19 +26,10 @@ def run_pipeline(
     notes_files=(),
     scope_text: str = "",
     analysis_file=None,
-    on_stage=None,
     mode: str = "workshop",
     workshop_id: int | None = None,
 ) -> dict:
-    """Run the full workshop analysis. analysis_file skips the Claude call (for testing).
-
-    on_stage, if given, is called with "transcribe", "analyse" or "generate" as each stage starts.
-    """
-
-    def stage(key: str) -> None:
-        if on_stage:
-            on_stage(key)
-
+    """Run the full analysis. analysis_file skips the Claude call (for testing)."""
     db.init_db()
     wid = workshop_id or db.create_workshop(name, str(recording or transcript_file or ""), scope_text, mode)
     try:
@@ -48,7 +39,6 @@ def run_pipeline(
             from workshop_agent.tools.transcribe import transcribe
 
             db.set_status(wid, "transcribing")
-            stage("transcribe")
             transcript = transcribe(recording)
         else:
             raise ValueError("Provide a recording or a transcript file")
@@ -58,7 +48,6 @@ def run_pipeline(
         scope = _scope_text(scope_text)
 
         db.set_status(wid, "analysing")
-        stage("analyse")
         if analysis_file:
             analysis = json.loads(Path(analysis_file).read_text(encoding="utf-8"))
             analysis.setdefault("mode", mode)
@@ -67,7 +56,6 @@ def run_pipeline(
         db.save_analysis(wid, analysis)
 
         db.set_status(wid, "generating")
-        stage("generate")
         paths = build_all(analysis, f"workshop_{wid}")
         for p in paths:
             db.add_output(wid, p.suffix.lstrip("."), str(p))

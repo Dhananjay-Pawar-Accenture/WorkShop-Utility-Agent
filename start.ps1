@@ -16,7 +16,8 @@ if (Test-Path $envFile) {
         }
     }
 }
-if (-not $env:ANTHROPIC_API_KEY) { Write-Warning "ANTHROPIC_API_KEY is not set: analyses will fail until you add it to .env" }
+# No API key needed: the app uses your Claude sign-in (shown on the first screen).
+# ANTHROPIC_API_KEY in .env is optional and, if set, is used instead of the sign-in.
 
 $api = Start-Process $py -ArgumentList "-m", "workshop_agent.server.app" -WorkingDirectory $root `
     -WindowStyle Hidden -PassThru -RedirectStandardOutput "$run\api.log" -RedirectStandardError "$run\api.err.log"

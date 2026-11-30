@@ -33,8 +33,8 @@ def build_agent_card(base_url: str, auth_enabled: bool) -> AgentCard:
     card = AgentCard(
         name="Workshop Analysis Agent",
         description=(
-            "Turns workshop recordings, notes and decks into a summary, action items, "
-            "requirements catalog and KDD catalog (Word, Excel, PPT)."
+            "Turns workshop recordings, notes and decks into a KDD catalogue, action items and "
+            "risks & dependencies, and meeting recordings into minutes of meeting (Word, Excel, PPT)."
         ),
         version="0.1.0",
         supported_interfaces=[
@@ -52,7 +52,7 @@ def build_agent_card(base_url: str, auth_enabled: bool) -> AgentCard:
                 id="analyse-workshop",
                 name="Analyse workshop",
                 description="Transcribe and analyse a workshop and generate Word, Excel and PPT outputs.",
-                tags=["sap", "workshop", "analysis", "kdd", "requirements"],
+                tags=["sap", "workshop", "meeting", "mom", "kdd"],
                 examples=['{"name": "O2C Workshop", "recording": "meeting.mp3", "scope": "BD6, J45"}'],
             )
         ],

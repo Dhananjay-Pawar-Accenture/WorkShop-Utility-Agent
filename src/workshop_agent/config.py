@@ -15,7 +15,6 @@ class Settings:
     claude_model: str = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
     claude_login_model: str | None = os.getenv("CLAUDE_LOGIN_MODEL") or None  # None = account default
     whisper_model: str = os.getenv("WHISPER_MODEL", "small")
-    mask_pii: bool = os.getenv("MASK_PII", "false").lower() == "true"
     input_dir: Path = PROJECT_ROOT / "data" / "input"
     output_dir: Path = PROJECT_ROOT / "data" / "output"
     db_path: Path = Path(os.getenv("WORKSHOP_DB", _default_db()))
