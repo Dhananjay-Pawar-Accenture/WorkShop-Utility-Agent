@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { claudeLogin, claudeStatus, createWorkshop, deleteWorkshop, downloadOutput, getAnalysis, getWorkshop, listWorkshops } from "./api.js";
+import { claudeLogin, claudeStatus, createWorkshop, deleteWorkshop, downloadOutput, getAnalysis, getWorkshop, listScopeItems, listWorkshops } from "./api.js";
 import { authEnabled, msal, signIn, signOut } from "./auth.js";
 
 const RUNNING = ["created", "transcribing", "analysing", "generating"];
@@ -58,6 +58,62 @@ function ModePicker({ onPick }) {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+const SCOPE_PREVIEW = 2; // chips shown before "See more"
+const statusClass = (s = "") =>
+  s.startsWith("In scope") ? "in" : s.startsWith("Open") ? "open" : s.startsWith("Out") ? "out" : "tbd";
+
+function ScopePicker({ scope, setScope, locked }) {
+  const [items, setItems] = useState([]);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    listScopeItems().then(setItems).catch(() => setItems([]));
+  }, []);
+
+  if (!items.length) return null;
+  const selected = new Set(scope.split(/[,;\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
+  const toggle = (id) => {
+    const next = new Set(selected);
+    next.has(id) ? next.delete(id) : next.add(id);
+    setScope([...next].join(", "));
+  };
+  const shown = expanded ? items : items.slice(0, SCOPE_PREVIEW);
+
+  return (
+    <div className="scope-picker">
+      <div className="scope-title">Available scope items ({items.length})</div>
+      <div className="chips">
+        {shown.map((it) => (
+          <button
+            type="button"
+            key={it.id}
+            disabled={locked}
+            className={`chip ${statusClass(it.status)} ${selected.has(it.id) ? "on" : ""}`}
+            title={`${it.name}${it.status ? " - " + it.status : ""}`}
+            onClick={() => toggle(it.id)}
+          >
+            {it.id}
+          </button>
+        ))}
+        {items.length > SCOPE_PREVIEW && (
+          <button type="button" className="see-more" onClick={() => setExpanded(!expanded)}>
+            {expanded ? "See less" : `See more (${items.length - SCOPE_PREVIEW})`}
+          </button>
+        )}
+      </div>
+      {expanded && (
+      <div className="scope-legend">
+        <span className="chip in">In scope</span>
+        <span className="chip open">Open</span>
+        <span className="chip tbd">TBD</span>
+        <span className="chip out">Out of scope</span>
+        <span className="muted">Hover a code to see its name</span>
+      </div>
+      )}
     </div>
   );
 }
@@ -127,6 +183,7 @@ function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
           <input disabled={locked} value={scope} onChange={(e) => setScope(e.target.value)} />
         </label>
       )}
+      {isWorkshop && <ScopePicker scope={scope} setScope={setScope} locked={locked} />}
       <label>
         Recording (audio/video)
         <input disabled={locked} type="file" accept="audio/*,video/*" onChange={(e) => setRecording(e.target.files[0] || null)} />
@@ -242,7 +299,11 @@ function Detail({ id, onClose }) {
           </p>
         )}
         {w && RUNNING.includes(w.status) && <p><span className="spinner dark" /> Working... this panel updates automatically.</p>}
-        {w && w.status === "failed" && <p className="error">This run failed, so there are no results.</p>}
+        {w && w.status === "failed" && (
+          <p className="error">
+            This run failed, so there are no results.{w.error ? <><br /><strong>Reason:</strong> {w.error}</> : null}
+          </p>
+        )}
         {w && w.outputs.length > 0 && (
           <p className="downloads">
             {w.outputs.map((o) => (

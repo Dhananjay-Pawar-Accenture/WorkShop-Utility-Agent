@@ -14,8 +14,9 @@ def get_navigator() -> ProcessNavigatorClient:
     url = os.getenv("NAVIGATOR_URL")
     if url:
         return LiveNavigator(url, os.getenv("NAVIGATOR_TOKEN", ""))
-    default = PROJECT_ROOT / "data" / "samples" / "process_navigator_export.xlsx"
-    return OfflineNavigator(Path(os.getenv("NAVIGATOR_EXPORT", default)))
+    project = PROJECT_ROOT / "data" / "scope" / "ookla_otc_scope_items.xlsx"
+    sample = PROJECT_ROOT / "data" / "samples" / "process_navigator_export.xlsx"
+    return OfflineNavigator(Path(os.getenv("NAVIGATOR_EXPORT", project if project.exists() else sample)))
 
 
 def parse_scope_ids(text: str) -> list[str]:
@@ -38,5 +39,7 @@ def scope_context(ids: list[str], nav: ProcessNavigatorClient) -> str:
             continue
         l3 = "; ".join(f"{s.id} {s.name}" for s in item.l3_processes) or "none"
         l4 = "; ".join(f"{s.id} {s.name}" for s in item.l4_processes) or "none"
-        lines.append(f"- {item.id}: {item.name} ({item.area})\n    L3: {l3}\n    L4: {l4}")
+        head = f"- {item.id}: {item.name} ({item.area})" + (f" [{item.status}]" if item.status else "")
+        extra = f"\n    Note: {item.note}" if item.note else ""
+        lines.append(f"{head}\n    L3: {l3}\n    L4: {l4}{extra}")
     return "\n".join(lines)

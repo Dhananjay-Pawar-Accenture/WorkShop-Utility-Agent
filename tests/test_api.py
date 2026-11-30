@@ -208,3 +208,74 @@ def test_auth_rejects_missing_and_garbage(secured):
     assert secured.get("/api/workshops").status_code == 401
     assert secured.get("/api/workshops", headers=_bearer("garbage")).status_code == 401
     assert secured.post("/api/claude/login").status_code == 401
+
+
+# ---------- scope item picker ----------
+def test_scope_items_endpoint_lists_project_scope(client):
+    items = client.get("/api/scope-items").json()
+    ids = {i["id"] for i in items}
+    assert {"BD9", "BD6", "7Z1"} <= ids and len(items) == len(ids)  # one entry per ID
+    bd6 = next(i for i in items if i["id"] == "BD6")
+    assert bd6["status"].startswith("Out of scope") and bd6["name"] == "Credit management"
+
+
+def test_scope_items_endpoint_survives_missing_file(client, monkeypatch):
+    from workshop_agent import navigator
+
+    monkeypatch.setattr(navigator, "get_navigator", lambda: (_ for _ in ()).throw(FileNotFoundError()))
+    assert client.get("/api/scope-items").json() == []
+
+
+# ---------- robustness: encodings, empty/oversize uploads, failure reasons ----------
+def test_decode_text_handles_bom_utf8_and_windows_ansi():
+    from workshop_agent.readers.documents import decode_text
+
+    assert decode_text("José – ok".encode("utf-8")) == "José – ok"
+    assert decode_text(b"\xef\xbb\xbfhello") == "hello"  # BOM stripped
+    assert decode_text("José – ok".encode("cp1252")) == "José – ok"  # Notepad "ANSI"
+
+
+def test_empty_or_blank_transcript_is_rejected_and_temp_folder_cleaned(client):
+    r = client.post("/api/workshops", data={"name": "x"}, files=_txt(body=b"   \n  "))
+    assert r.status_code == 400 and "empty" in r.json()["detail"]
+    assert not client.calls and client.get("/api/workshops").json() == []  # no phantom run row
+
+
+def test_empty_recording_is_rejected(client):
+    r = client.post("/api/workshops", data={"name": "x"}, files={"recording": ("a.mp3", b"", "audio/mpeg")})
+    assert r.status_code == 400
+
+
+def test_oversize_upload_is_rejected(client, monkeypatch):
+    monkeypatch.setattr(api, "MAX_UPLOAD_BYTES", 10)
+    r = client.post("/api/workshops", data={"name": "x"}, files=_txt(body=b"x" * 50))
+    assert r.status_code == 413 and not client.calls
+
+
+def test_failure_reason_is_stored_and_returned(tmp_path, monkeypatch):
+    from workshop_agent import pipeline
+
+    monkeypatch.setattr(settings, "db_path", tmp_path / "e.db")
+    monkeypatch.setattr(pipeline, "analyze", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Not signed in to Claude")))
+    t = tmp_path / "t.txt"
+    t.write_text("[00:01] hi", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        pipeline.run_pipeline("x", transcript_file=t)
+    c = TestClient(create_app())
+    w = c.get(f"/api/workshops/{db.list_workshops()[0]['id']}").json()
+    assert w["status"] == "failed" and "Not signed in to Claude" in w["error"]
+
+
+def test_pipeline_reads_ansi_transcript(tmp_path, monkeypatch):
+    from workshop_agent import pipeline
+
+    monkeypatch.setattr(settings, "db_path", tmp_path / "a.db")
+    monkeypatch.setattr(settings, "output_dir", tmp_path / "out")
+    seen = {}
+    monkeypatch.setattr(pipeline, "analyze", lambda t, *a, **k: seen.setdefault("t", t) and
+                        {"mode": "meeting", "summary": {"title": "T", "agenda": [], "attendees": [],
+                                                        "key_points": [], "decisions": []}, "action_items": []})
+    t = tmp_path / "t.txt"
+    t.write_bytes("[00:01] José: décision".encode("cp1252"))
+    pipeline.run_pipeline("x", transcript_file=t, mode="meeting")
+    assert "José: décision" in seen["t"]

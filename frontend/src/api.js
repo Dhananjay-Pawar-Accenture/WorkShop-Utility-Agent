@@ -41,3 +41,5 @@ export const deleteWorkshop = (id) =>
 
 export const claudeStatus = () => call("/api/claude/status").then(json);
 export const claudeLogin = () => call("/api/claude/login", { method: "POST" }).then(json);
+
+export const listScopeItems = () => call("/api/scope-items").then(json);

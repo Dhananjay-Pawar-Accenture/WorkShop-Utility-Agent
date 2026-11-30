@@ -45,7 +45,9 @@ class OfflineNavigator:
             if not sid:
                 continue
             item = items.setdefault(
-                sid, ScopeItem(sid, _cell(r, idx, "Scope Item Name"), _cell(r, idx, "Area"))
+                sid,
+                ScopeItem(sid, _cell(r, idx, "Scope Item Name"), _cell(r, idx, "Area"),
+                          status=_cell(r, idx, "Status"), note=_cell(r, idx, "Note")),
             )
             _add_unique(item.l3_processes, _cell(r, idx, "L3 ID"), _cell(r, idx, "L3 Name"))
             _add_unique(item.l4_processes, _cell(r, idx, "L4 ID"), _cell(r, idx, "L4 Name"))

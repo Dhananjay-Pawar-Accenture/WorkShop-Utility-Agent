@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS workshops (
     scope_items TEXT DEFAULT '',
     status TEXT DEFAULT 'created',
     mode TEXT DEFAULT 'workshop',
+    error TEXT DEFAULT '',
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS transcripts (
@@ -57,6 +58,8 @@ def init_db() -> None:
         cols = [r[1] for r in c.execute("PRAGMA table_info(workshops)")]
         if "mode" not in cols:  # migrate databases created before modes existed
             c.execute("ALTER TABLE workshops ADD COLUMN mode TEXT DEFAULT 'workshop'")
+        if "error" not in cols:  # ... and before failure reasons were stored
+            c.execute("ALTER TABLE workshops ADD COLUMN error TEXT DEFAULT ''")
 
 
 def create_workshop(
@@ -68,6 +71,11 @@ def create_workshop(
             (name, recording_path, scope_items, mode, _now()),
         )
         return cur.lastrowid
+
+
+def set_error(workshop_id: int, message: str) -> None:
+    with connect() as c:
+        c.execute("UPDATE workshops SET error=? WHERE id=?", (message, workshop_id))
 
 
 def set_status(workshop_id: int, status: str) -> None:
@@ -132,7 +140,7 @@ def list_workshops() -> list[dict]:
 def get_workshop(workshop_id: int) -> dict | None:
     with connect() as c:
         row = c.execute(
-            "SELECT id, name, status, mode, scope_items, created_at FROM workshops WHERE id=?",
+            "SELECT id, name, status, mode, error, scope_items, created_at FROM workshops WHERE id=?",
             (workshop_id,),
         ).fetchone()
         return dict(row) if row else None

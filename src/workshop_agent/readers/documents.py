@@ -54,8 +54,16 @@ def read_pdf(path) -> str:
     )
 
 
+def decode_text(data: bytes) -> str:
+    """UTF-8 (with or without BOM); otherwise Windows-1252, which is what Notepad/Word 'ANSI' files use."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
 def read_text(path) -> str:
-    return Path(path).read_text(encoding="utf-8", errors="replace")
+    return decode_text(Path(path).read_bytes())
 
 
 READERS = {

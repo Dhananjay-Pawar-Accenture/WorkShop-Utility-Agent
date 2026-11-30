@@ -74,7 +74,9 @@ SYSTEMS = {
         "and workshop material).\nRules:\n" + _COMMON_RULES + "\n"
         "- Key Design Decisions (KDD): only real decisions, ids K1... Fill every KDD field; use "
         "'Not stated' when unknown. Status is Agreed, Proposed or Open.\n"
-        "- Risks & dependencies: ids D1.., type is Risk or Dependency."
+        "- Risks & dependencies: ids D1.., type is Risk or Dependency.\n"
+        "- Scope items may carry a status (In scope / Open / TBD / Out of scope). Never present an "
+        "out-of-scope or open item as agreed; record it as Open or as a risk/dependency instead."
     ),
     "meeting": (
         "You are a professional meeting secretary writing Minutes of Meeting (MoM).\nRules:\n"

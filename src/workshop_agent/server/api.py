@@ -11,10 +11,12 @@ from fastapi.responses import FileResponse
 from workshop_agent.agent import claude_login
 from workshop_agent.db import database as db
 from workshop_agent.pipeline import run_pipeline
+from workshop_agent.readers.documents import read_text
 from workshop_agent.server.auth import current_user
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
+MAX_UPLOAD_BYTES = 2 * 1024**3  # 2 GB per file; long video recordings are large
 _AUDIO_VIDEO = {".mp3", ".wav", ".m4a", ".mp4", ".mkv", ".webm", ".ogg", ".flac"}
 _lock = threading.Lock()  # one analysis at a time (Whisper is heavy)
 
@@ -54,9 +56,20 @@ async def create_workshop(
         raise HTTPException(400, "Unsupported recording type")
 
     folder = Path(tempfile.mkdtemp(prefix="workshop_"))
-    rec = _save(recording, folder) if recording else None
-    tr = _save(transcript, folder) if transcript else None
-    note_paths = [_save(n, folder) for n in notes if n.filename]
+    try:
+        rec = _save(recording, folder) if recording else None
+        tr = _save(transcript, folder) if transcript else None
+        note_paths = [_save(n, folder) for n in notes if n.filename]
+        for f in (rec, tr, *note_paths):
+            if f is not None and f.stat().st_size > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, f"{f.name} is larger than {MAX_UPLOAD_BYTES // 1024**2} MB")
+        if tr is not None and not read_text(tr).strip():
+            raise HTTPException(400, "The transcript file is empty")
+        if rec is not None and rec.stat().st_size == 0:
+            raise HTTPException(400, "The recording file is empty")
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
 
     db.init_db()
     # Create the row now so a queued run is visible immediately (status 'created').
@@ -79,6 +92,18 @@ def claude_start_login():
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     return {"started": True, "message": "A browser tab opened - finish signing in to Claude, then press Check."}
+
+
+@router.get("/scope-items")
+def scope_items():
+    """Scope items the user can pick from (the project scope list, or the sample if none is set up)."""
+    from workshop_agent.navigator import get_navigator
+
+    try:
+        items = get_navigator().list_scope_items()
+    except Exception:  # e.g. export file missing, or a live navigator without listing support
+        return []
+    return [{"id": i.id, "name": i.name, "area": i.area, "status": i.status} for i in items]
 
 
 @router.get("/workshops")
