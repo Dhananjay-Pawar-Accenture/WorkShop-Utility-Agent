@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS workshops (
     status TEXT DEFAULT 'created',
     mode TEXT DEFAULT 'workshop',
     error TEXT DEFAULT '',
+    meeting_date TEXT DEFAULT '',
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS transcripts (
@@ -60,15 +61,19 @@ def init_db() -> None:
             c.execute("ALTER TABLE workshops ADD COLUMN mode TEXT DEFAULT 'workshop'")
         if "error" not in cols:  # ... and before failure reasons were stored
             c.execute("ALTER TABLE workshops ADD COLUMN error TEXT DEFAULT ''")
+        if "meeting_date" not in cols:  # ... and before the meeting date was captured
+            c.execute("ALTER TABLE workshops ADD COLUMN meeting_date TEXT DEFAULT ''")
 
 
 def create_workshop(
-    name: str, recording_path: str = "", scope_items: str = "", mode: str = "workshop"
+    name: str, recording_path: str = "", scope_items: str = "", mode: str = "workshop",
+    meeting_date: str = "",
 ) -> int:
     with connect() as c:
         cur = c.execute(
-            "INSERT INTO workshops (name, recording_path, scope_items, mode, created_at) VALUES (?,?,?,?,?)",
-            (name, recording_path, scope_items, mode, _now()),
+            "INSERT INTO workshops (name, recording_path, scope_items, mode, meeting_date, created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (name, recording_path, scope_items, mode, meeting_date, _now()),
         )
         return cur.lastrowid
 
@@ -140,7 +145,7 @@ def list_workshops() -> list[dict]:
 def get_workshop(workshop_id: int) -> dict | None:
     with connect() as c:
         row = c.execute(
-            "SELECT id, name, status, mode, error, scope_items, created_at FROM workshops WHERE id=?",
+            "SELECT id, name, status, mode, error, scope_items, meeting_date, created_at FROM workshops WHERE id=?",
             (workshop_id,),
         ).fetchone()
         return dict(row) if row else None

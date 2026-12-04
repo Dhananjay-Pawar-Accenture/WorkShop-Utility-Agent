@@ -105,7 +105,8 @@ button.danger { background:transparent; color:var(--bad); border:1px solid var(-
 button.danger:hover:not(:disabled) { background:var(--bad); color:#fff; filter:none; }
 .page header { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
 
-/* scope picker */
+/* Scope picker styles - disabled (commented out) together with the picker in App.jsx
+scope picker
 .scope-picker { margin:-4px 0 16px; }
 .scope-title { font-size:.85rem; opacity:.75; margin-bottom:6px; }
 .chips, .scope-legend { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
@@ -123,3 +124,4 @@ button.chip.on.tbd { background:var(--warn); color:#fff; }
 button.chip.on.out { background:var(--bad); color:#fff; text-decoration:none; }
 button.chip:disabled { opacity:.5; cursor:not-allowed; }
 .see-more { background:transparent; color:var(--accent); border:none; padding:3px 8px; font-weight:600; text-decoration:underline; }
+*/

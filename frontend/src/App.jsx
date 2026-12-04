@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { claudeLogin, claudeStatus, createWorkshop, deleteWorkshop, downloadOutput, getAnalysis, getWorkshop, listScopeItems, listWorkshops } from "./api.js";
+import { claudeLogin, claudeStatus, createWorkshop, deleteWorkshop, downloadOutput, getAnalysis, getWorkshop, /* SCOPE: listScopeItems, */ listWorkshops } from "./api.js";
 import { authEnabled, msal, signIn, signOut } from "./auth.js";
 
 const RUNNING = ["created", "transcribing", "analysing", "generating"];
@@ -10,7 +10,7 @@ const MODES = {
     blurb: "Workshop material / recording / transcript → KDD catalogue, action items, risks & dependencies",
   },
   meeting: {
-    label: "Common meeting",
+    label: "General",
     blurb: "Recording / transcript → minutes of meeting (MoM) and action items",
   },
 };
@@ -62,66 +62,69 @@ function ModePicker({ onPick }) {
   );
 }
 
-const SCOPE_PREVIEW = 2; // chips shown before "See more"
-const statusClass = (s = "") =>
-  s.startsWith("In scope") ? "in" : s.startsWith("Open") ? "open" : s.startsWith("Out") ? "out" : "tbd";
-
-function ScopePicker({ scope, setScope, locked }) {
-  const [items, setItems] = useState([]);
-  const [expanded, setExpanded] = useState(false);
-
-  useEffect(() => {
-    listScopeItems().then(setItems).catch(() => setItems([]));
-  }, []);
-
-  if (!items.length) return null;
-  const selected = new Set(scope.split(/[,;\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
-  const toggle = (id) => {
-    const next = new Set(selected);
-    next.has(id) ? next.delete(id) : next.add(id);
-    setScope([...next].join(", "));
-  };
-  const shown = expanded ? items : items.slice(0, SCOPE_PREVIEW);
-
-  return (
-    <div className="scope-picker">
-      <div className="scope-title">Available scope items ({items.length})</div>
-      <div className="chips">
-        {shown.map((it) => (
-          <button
-            type="button"
-            key={it.id}
-            disabled={locked}
-            className={`chip ${statusClass(it.status)} ${selected.has(it.id) ? "on" : ""}`}
-            title={`${it.name}${it.status ? " - " + it.status : ""}`}
-            onClick={() => toggle(it.id)}
-          >
-            {it.id}
-          </button>
-        ))}
-        {items.length > SCOPE_PREVIEW && (
-          <button type="button" className="see-more" onClick={() => setExpanded(!expanded)}>
-            {expanded ? "See less" : `See more (${items.length - SCOPE_PREVIEW})`}
-          </button>
-        )}
-      </div>
-      {expanded && (
-      <div className="scope-legend">
-        <span className="chip in">In scope</span>
-        <span className="chip open">Open</span>
-        <span className="chip tbd">TBD</span>
-        <span className="chip out">Out of scope</span>
-        <span className="muted">Hover a code to see its name</span>
-      </div>
-      )}
-    </div>
-  );
-}
+// ---- Scope items picker: disabled for now (commented out). To re-enable, uncomment this block,
+// the places tagged SCOPE below, and listScopeItems in api.js.
+// const SCOPE_PREVIEW = 2; // chips shown before "See more"
+// const statusClass = (s = "") =>
+//   s.startsWith("In scope") ? "in" : s.startsWith("Open") ? "open" : s.startsWith("Out") ? "out" : "tbd";
+//
+// function ScopePicker({ scope, setScope, locked }) {
+//   const [items, setItems] = useState([]);
+//   const [expanded, setExpanded] = useState(false);
+//
+//   useEffect(() => {
+//     listScopeItems().then(setItems).catch(() => setItems([]));
+//   }, []);
+//
+//   if (!items.length) return null;
+//   const selected = new Set(scope.split(/[,;\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
+//   const toggle = (id) => {
+//     const next = new Set(selected);
+//     next.has(id) ? next.delete(id) : next.add(id);
+//     setScope([...next].join(", "));
+//   };
+//   const shown = expanded ? items : items.slice(0, SCOPE_PREVIEW);
+//
+//   return (
+//     <div className="scope-picker">
+//       <div className="scope-title">Available scope items ({items.length})</div>
+//       <div className="chips">
+//         {shown.map((it) => (
+//           <button
+//             type="button"
+//             key={it.id}
+//             disabled={locked}
+//             className={`chip ${statusClass(it.status)} ${selected.has(it.id) ? "on" : ""}`}
+//             title={`${it.name}${it.status ? " - " + it.status : ""}`}
+//             onClick={() => toggle(it.id)}
+//           >
+//             {it.id}
+//           </button>
+//         ))}
+//         {items.length > SCOPE_PREVIEW && (
+//           <button type="button" className="see-more" onClick={() => setExpanded(!expanded)}>
+//             {expanded ? "See less" : `See more (${items.length - SCOPE_PREVIEW})`}
+//           </button>
+//         )}
+//       </div>
+//       {expanded && (
+//       <div className="scope-legend">
+//         <span className="chip in">In scope</span>
+//         <span className="chip open">Open</span>
+//         <span className="chip tbd">TBD</span>
+//         <span className="chip out">Out of scope</span>
+//         <span className="muted">Hover a code to see its name</span>
+//       </div>
+//       )}
+//     </div>
+//   );
+// }
 
 function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
   const isWorkshop = mode === "workshop";
   const [name, setName] = useState("");
-  const [scope, setScope] = useState("");
+  // SCOPE: const [scope, setScope] = useState("");
+  // MEETING DATE INPUT (disabled): const [meetingDate, setMeetingDate] = useState("");
   const [recording, setRecording] = useState(null);
   const [transcript, setTranscript] = useState(null);
   const [notes, setNotes] = useState([]);
@@ -137,7 +140,8 @@ function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
     const form = new FormData();
     form.append("name", name);
     form.append("mode", mode);
-    if (isWorkshop) form.append("scope", scope);
+    // SCOPE: if (isWorkshop) form.append("scope", scope);
+    // MEETING DATE INPUT (disabled): if (isWorkshop && meetingDate) form.append("meeting_date", meetingDate);
     if (recording) form.append("recording", recording);
     if (transcript) form.append("transcript", transcript);
     if (isWorkshop) notes.forEach((n) => form.append("notes", n));
@@ -145,7 +149,8 @@ function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
     try {
       await createWorkshop(form);
       setName("");
-      setScope("");
+      // SCOPE: setScope("");
+      // MEETING DATE INPUT (disabled): setMeetingDate("");
       setRecording(null);
       setTranscript(null);
       setNotes([]);
@@ -177,6 +182,7 @@ function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
         Name
         <input disabled={locked} required value={name} onChange={(e) => setName(e.target.value)} />
       </label>
+      {/* SCOPE (disabled):
       {isWorkshop && (
         <label>
           Scope items (e.g. BD6, J45)
@@ -184,6 +190,15 @@ function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
         </label>
       )}
       {isWorkshop && <ScopePicker scope={scope} setScope={setScope} locked={locked} />}
+      */}
+      {/* MEETING DATE INPUT (disabled): the date is read from the material, file name or file properties.
+      {isWorkshop && (
+        <label>
+          Meeting date
+          <input disabled={locked} type="date" value={meetingDate} onChange={(e) => setMeetingDate(e.target.value)} />
+        </label>
+      )}
+      */}
       <label>
         Recording (audio/video)
         <input disabled={locked} type="file" accept="audio/*,video/*" onChange={(e) => setRecording(e.target.files[0] || null)} />
@@ -318,6 +333,12 @@ function Detail({ id, onClose }) {
                 Download {o.name}
               </a>
             ))}
+          </p>
+        )}
+        {analysis?.meeting_date && (
+          <p className="muted">
+            Meeting date: <strong>{analysis.meeting_date}</strong>
+            {analysis.meeting_date_source ? ` (${analysis.meeting_date_source})` : ""}
           </p>
         )}
         {analysis?.summary && (

@@ -1,15 +1,26 @@
 from workshop_agent.agent.analyze import SYSTEMS, TOOLS, build_user_message
-from workshop_agent.outputs.templates import KDD_COLUMNS
+from workshop_agent.outputs.templates import ACTION_COLUMNS, CALCULATED, KDD_COLUMNS, RISK_COLUMNS
 
 
 def test_workshop_schema_sections():
     schema = TOOLS["workshop"]["input_schema"]
-    assert set(schema["required"]) == {"summary", "kdds", "action_items", "risks_dependencies"}
+    assert set(schema["required"]) == {"summary", "meeting_date", "kdds", "action_items", "risks_dependencies"}
 
 
 def test_kdd_schema_follows_template():
     kdd_props = TOOLS["workshop"]["input_schema"]["properties"]["kdds"]["items"]["properties"]
-    assert list(kdd_props) == [field for _, field in KDD_COLUMNS]
+    # calculated fields (meeting date, due date) are filled by code, not requested from the AI
+    assert list(kdd_props) == [f for _, f in KDD_COLUMNS if f not in CALCULATED["kdds"]]
+    assert kdd_props["criticality"]["enum"] == ["Critical", "High", "Medium", "Low"]
+
+
+def test_columns_match_the_requested_template():
+    heads = lambda cols: [h for h, _ in cols]
+    assert "Time" not in heads(KDD_COLUMNS) + heads(ACTION_COLUMNS) + heads(RISK_COLUMNS)
+    assert heads(KDD_COLUMNS)[-5:] == ["Meeting Date", "Person Responsible", "Criticality", "Due Date", "Scope Item"]
+    assert "Owner" not in heads(ACTION_COLUMNS)
+    assert {"Responsible Team", "Person Responsible"} <= set(heads(ACTION_COLUMNS))
+    assert heads(RISK_COLUMNS)[-3:] == ["Person Responsible", "Criticality", "Due Date"]
 
 
 def test_meeting_schema_sections():

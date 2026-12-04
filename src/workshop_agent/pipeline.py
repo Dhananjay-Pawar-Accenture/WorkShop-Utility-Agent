@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 
 from workshop_agent.agent.analyze import analyze
+from workshop_agent.agent.enrich import enrich, parse_date
+from workshop_agent.agent.meeting_date import detect
 from workshop_agent.db import database as db
 from workshop_agent.navigator import get_navigator, parse_scope_ids, scope_context
 from workshop_agent.outputs.build_docs import build_all
@@ -28,10 +30,11 @@ def run_pipeline(
     analysis_file=None,
     mode: str = "workshop",
     workshop_id: int | None = None,
+    meeting_date: str = "",
 ) -> dict:
     """Run the full analysis. analysis_file skips the Claude call (for testing)."""
     db.init_db()
-    wid = workshop_id or db.create_workshop(name, str(recording or transcript_file or ""), scope_text, mode)
+    wid = workshop_id or db.create_workshop(name, str(recording or transcript_file or ""), scope_text, mode, meeting_date)
     try:
         if transcript_file:
             transcript = read_any(transcript_file)
@@ -53,6 +56,16 @@ def run_pipeline(
             analysis.setdefault("mode", mode)
         else:
             analysis = analyze(transcript, scope, notes, mode)
+        # Meeting date: typed by the user > stated in the material (AI) > file name / file metadata.
+        source = "entered" if parse_date(meeting_date) else ""
+        if not source and parse_date(analysis.get("meeting_date")):
+            source = "stated in the material"
+        if not source:
+            guess, how = detect(recording, transcript_file, notes_files)
+            if guess:
+                meeting_date, source = guess.isoformat(), how
+        enrich(analysis, meeting_date)  # criticality / person / calculated due dates
+        analysis["meeting_date_source"] = source if analysis.get("meeting_date") else ""
         db.save_analysis(wid, analysis)
 
         db.set_status(wid, "generating")
@@ -76,9 +89,10 @@ def main() -> None:
     ap.add_argument("--notes", nargs="*", default=[])
     ap.add_argument("--scope", default="")
     ap.add_argument("--mode", choices=["workshop", "meeting"], default="workshop")
+    ap.add_argument("--meeting-date", default="", help="date of the meeting, e.g. 2026-12-10")
     ap.add_argument("--analysis", help="existing analysis JSON; skips the Claude call")
     a = ap.parse_args()
-    result = run_pipeline(a.name, a.recording, a.transcript, a.notes, a.scope, a.analysis, mode=a.mode)
+    result = run_pipeline(a.name, a.recording, a.transcript, a.notes, a.scope, a.analysis, mode=a.mode, meeting_date=a.meeting_date)
     print(json.dumps(result, indent=2))
 
 

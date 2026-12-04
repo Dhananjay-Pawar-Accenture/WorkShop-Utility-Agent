@@ -97,7 +97,8 @@ TABLE_BOTTOM = SLIDE_H - 0.4
 # Relative column widths by field: long free text gets more room than ids, status and time.
 _WEIGHTS = {
     "id": 0.6, "time": 0.8, "timestamp": 0.8, "status": 0.9, "type": 1.0, "owner": 1.1,
-    "due_date": 1.1, "decided_by": 1.2, "process_area": 1.6, "title": 1.8,
+    "due_date": 1.1, "decided_by": 1.2, "meeting_date": 1.1, "criticality": 0.9,
+    "person_responsible": 1.3, "responsible_team": 1.3, "scope_item": 1.2, "process_area": 1.6, "title": 1.8,
     "description": 4.0, "detail": 3.0, "rationale": 2.6, "alternatives": 2.2, "impact": 2.2,
 }
 
@@ -183,7 +184,7 @@ def build_ppt(data: dict, path: Path) -> None:
     for name, key, cols in cfg["tables"]:
         rows = data.get(key, [])
         widths = _col_widths(cols)
-        pt = 11 if len(cols) <= 5 else 10 if len(cols) <= 7 else 9
+        pt = 11 if len(cols) <= 5 else 10 if len(cols) <= 7 else 9 if len(cols) <= 10 else 8
         pages = _paginate(rows, cols, widths, pt)
         for n, chunk in enumerate(pages, 1):
             sl = prs.slides.add_slide(prs.slide_layouts[5])  # title only

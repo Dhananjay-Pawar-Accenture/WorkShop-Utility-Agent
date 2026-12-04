@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from fastapi.responses import FileResponse
 
 from workshop_agent.agent import claude_login
+# from workshop_agent.agent.enrich import parse_date  # only for the disabled meeting date input
 from workshop_agent.db import database as db
 from workshop_agent.pipeline import run_pipeline
 from workshop_agent.readers.documents import READERS, read_any
@@ -28,10 +29,11 @@ def _save(upload: UploadFile, folder: Path) -> Path:
     return dest
 
 
-def _job(name, recording, transcript, notes, scope, folder, mode, workshop_id):
+def _job(name, recording, transcript, notes, folder, mode, workshop_id, meeting_date):
     with _lock:
         try:
-            run_pipeline(name, recording, transcript, notes, scope, mode=mode, workshop_id=workshop_id)
+            run_pipeline(name, recording, transcript, notes, "", mode=mode, workshop_id=workshop_id,
+                         meeting_date=meeting_date)
         except Exception:
             pass  # status is already set to "failed" in the DB
         finally:
@@ -43,13 +45,19 @@ async def create_workshop(
     background: BackgroundTasks,
     name: str = Form(...),
     mode: str = Form("workshop"),
-    scope: str = Form(""),
+    # meeting_date: str = Form(""),  # meeting date input: disabled, it is read from the material
+    # scope: str = Form(""),  # scope items: disabled
     recording: UploadFile | None = File(None),
     transcript: UploadFile | None = File(None),
     notes: list[UploadFile] = File(default_factory=list),
 ):
     if mode not in ("workshop", "meeting"):
         raise HTTPException(400, "mode must be 'workshop' or 'meeting'")
+    meeting_date = ""  # always detected from the material (see agent/meeting_date.py)
+    # md = parse_date(meeting_date)  # meeting date input: disabled
+    # if meeting_date.strip() and md is None:
+    #     raise HTTPException(400, "Meeting date is not a valid date (use YYYY-MM-DD)")
+    # meeting_date = md.isoformat() if md else ""
     if not recording and not transcript:
         raise HTTPException(400, "Provide a recording or a transcript file")
     if recording and Path(recording.filename or "").suffix.lower() not in _AUDIO_VIDEO:
@@ -80,8 +88,8 @@ async def create_workshop(
 
     db.init_db()
     # Create the row now so a queued run is visible immediately (status 'created').
-    wid = db.create_workshop(name, str(rec or tr or ""), scope, mode)
-    background.add_task(_job, name, rec, tr, note_paths, scope, folder, mode, wid)
+    wid = db.create_workshop(name, str(rec or tr or ""), "", mode, meeting_date)  # scope disabled: pass scope here
+    background.add_task(_job, name, rec, tr, note_paths, folder, mode, wid, meeting_date)
     return {"accepted": True, "id": wid}
 
 
@@ -101,16 +109,17 @@ def claude_start_login():
     return {"started": True, "message": "A browser tab opened - finish signing in to Claude, then press Check."}
 
 
-@router.get("/scope-items")
-def scope_items():
-    """Scope items the user can pick from (the project scope list, or the sample if none is set up)."""
-    from workshop_agent.navigator import get_navigator
-
-    try:
-        items = get_navigator().list_scope_items()
-    except Exception:  # e.g. export file missing, or a live navigator without listing support
-        return []
-    return [{"id": i.id, "name": i.name, "area": i.area, "status": i.status} for i in items]
+# Scope items endpoint: disabled (commented out) together with the UI picker.
+# @router.get("/scope-items")
+# def scope_items():
+#     """Scope items the user can pick from (the project scope list, or the sample if none is set up)."""
+#     from workshop_agent.navigator import get_navigator
+#
+#     try:
+#         items = get_navigator().list_scope_items()
+#     except Exception:  # e.g. export file missing, or a live navigator without listing support
+#         return []
+#     return [{"id": i.id, "name": i.name, "area": i.area, "status": i.status} for i in items]
 
 
 @router.get("/workshops")

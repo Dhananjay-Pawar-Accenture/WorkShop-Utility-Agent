@@ -210,22 +210,6 @@ def test_auth_rejects_missing_and_garbage(secured):
     assert secured.post("/api/claude/login").status_code == 401
 
 
-# ---------- scope item picker ----------
-def test_scope_items_endpoint_lists_project_scope(client):
-    items = client.get("/api/scope-items").json()
-    ids = {i["id"] for i in items}
-    assert {"BD9", "BD6", "7Z1"} <= ids and len(items) == len(ids)  # one entry per ID
-    bd6 = next(i for i in items if i["id"] == "BD6")
-    assert bd6["status"].startswith("Out of scope") and bd6["name"] == "Credit management"
-
-
-def test_scope_items_endpoint_survives_missing_file(client, monkeypatch):
-    from workshop_agent import navigator
-
-    monkeypatch.setattr(navigator, "get_navigator", lambda: (_ for _ in ()).throw(FileNotFoundError()))
-    assert client.get("/api/scope-items").json() == []
-
-
 # ---------- robustness: encodings, empty/oversize uploads, failure reasons ----------
 def test_decode_text_handles_bom_utf8_and_windows_ansi():
     from workshop_agent.readers.documents import decode_text
@@ -296,3 +280,36 @@ def test_docx_and_pdf_transcripts_are_accepted(client, tmp_path):
 def test_bad_transcript_types_are_rejected(client):
     assert client.post("/api/workshops", data={"name": "x"}, files={"transcript": ("t.exe", b"MZ", "x/y")}).status_code == 400
     assert client.post("/api/workshops", data={"name": "x"}, files={"transcript": ("t.docx", b"not a docx", "x/y")}).status_code == 400
+
+
+# Scope item endpoint tests: disabled together with the endpoint (see server/api.py).
+# def test_scope_items_endpoint_lists_project_scope(client):
+#     items = client.get("/api/scope-items").json()
+#     ids = {i["id"] for i in items}
+#     assert {"BD9", "BD6", "7Z1"} <= ids and len(items) == len(ids)  # one entry per ID
+#     bd6 = next(i for i in items if i["id"] == "BD6")
+#     assert bd6["status"].startswith("Out of scope") and bd6["name"] == "Credit management"
+#
+#
+# def test_scope_items_endpoint_survives_missing_file(client, monkeypatch):
+#     from workshop_agent import navigator
+#
+#     monkeypatch.setattr(navigator, "get_navigator", lambda: (_ for _ in ()).throw(FileNotFoundError()))
+#     assert client.get("/api/scope-items").json() == []
+
+
+def test_meeting_date_is_not_an_input_any_more(client):
+    # a date sent by a client is ignored; the pipeline detects it from the material
+    r = client.post("/api/workshops", data={"name": "x", "meeting_date": "2026-11-10"}, files=_txt())
+    assert r.status_code == 202 and client.calls[-1][1]["meeting_date"] == ""
+
+
+# Disabled together with the meeting date input (kept for re-enabling):
+# def test_meeting_date_is_validated_stored_and_passed_to_pipeline(client):
+#     ok = client.post("/api/workshops", data={"name": "x", "meeting_date": "2026-12-10"}, files=_txt())
+#     assert ok.status_code == 202
+#     assert client.calls[-1][1]["meeting_date"] == "2026-12-10"
+#     assert client.get(f"/api/workshops/{ok.json()['id']}").json()["meeting_date"] == "2026-12-10"
+#     bad = client.post("/api/workshops", data={"name": "x", "meeting_date": "tomorrow"}, files=_txt())
+#     assert bad.status_code == 400
+#     assert client.post("/api/workshops", data={"name": "x"}, files=_txt()).status_code == 202  # optional
