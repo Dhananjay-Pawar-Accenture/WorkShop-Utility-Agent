@@ -73,6 +73,8 @@ READERS = {
     ".pdf": read_pdf,
     ".txt": read_text,
     ".md": read_text,
+    ".vtt": read_text,  # Teams / Zoom caption exports
+    ".srt": read_text,
 }
 
 

@@ -279,3 +279,20 @@ def test_pipeline_reads_ansi_transcript(tmp_path, monkeypatch):
     t.write_bytes("[00:01] José: décision".encode("cp1252"))
     pipeline.run_pipeline("x", transcript_file=t, mode="meeting")
     assert "José: décision" in seen["t"]
+
+
+def test_docx_and_pdf_transcripts_are_accepted(client, tmp_path):
+    from docx import Document
+
+    d = tmp_path / "t.docx"
+    doc = Document()
+    doc.add_paragraph("[00:01] hello from word")
+    doc.save(d)
+    r = client.post("/api/workshops", data={"name": "x"}, files={"transcript": ("t.docx", d.read_bytes(), "application/octet-stream")})
+    assert r.status_code == 202
+    assert client.post("/api/workshops", data={"name": "x"}, files={"transcript": ("t.vtt", b"WEBVTT\n\nhi", "text/vtt")}).status_code == 202
+
+
+def test_bad_transcript_types_are_rejected(client):
+    assert client.post("/api/workshops", data={"name": "x"}, files={"transcript": ("t.exe", b"MZ", "x/y")}).status_code == 400
+    assert client.post("/api/workshops", data={"name": "x"}, files={"transcript": ("t.docx", b"not a docx", "x/y")}).status_code == 400

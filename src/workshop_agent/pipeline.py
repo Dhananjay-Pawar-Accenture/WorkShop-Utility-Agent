@@ -6,7 +6,7 @@ from workshop_agent.agent.analyze import analyze
 from workshop_agent.db import database as db
 from workshop_agent.navigator import get_navigator, parse_scope_ids, scope_context
 from workshop_agent.outputs.build_docs import build_all
-from workshop_agent.readers.documents import read_any, read_text
+from workshop_agent.readers.documents import read_any
 
 
 def _scope_text(scope_text: str) -> str:
@@ -34,7 +34,7 @@ def run_pipeline(
     wid = workshop_id or db.create_workshop(name, str(recording or transcript_file or ""), scope_text, mode)
     try:
         if transcript_file:
-            transcript = read_text(transcript_file)
+            transcript = read_any(transcript_file)
         elif recording:
             from workshop_agent.tools.transcribe import transcribe
 

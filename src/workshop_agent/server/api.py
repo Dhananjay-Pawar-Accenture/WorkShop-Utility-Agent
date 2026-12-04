@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from workshop_agent.agent import claude_login
 from workshop_agent.db import database as db
 from workshop_agent.pipeline import run_pipeline
-from workshop_agent.readers.documents import read_text
+from workshop_agent.readers.documents import READERS, read_any
 from workshop_agent.server.auth import current_user
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
@@ -63,8 +63,15 @@ async def create_workshop(
         for f in (rec, tr, *note_paths):
             if f is not None and f.stat().st_size > MAX_UPLOAD_BYTES:
                 raise HTTPException(413, f"{f.name} is larger than {MAX_UPLOAD_BYTES // 1024**2} MB")
-        if tr is not None and not read_text(tr).strip():
-            raise HTTPException(400, "The transcript file is empty")
+        if tr is not None:
+            if tr.suffix.lower() not in READERS:
+                raise HTTPException(400, f"Unsupported transcript type {tr.suffix or '(none)'}; use " + ", ".join(READERS))
+            try:
+                text = read_any(tr)
+            except Exception:
+                raise HTTPException(400, "The transcript file could not be read (is it corrupt or password-protected?)")
+            if not text.strip():
+                raise HTTPException(400, "The transcript file is empty")
         if rec is not None and rec.stat().st_size == 0:
             raise HTTPException(400, "The recording file is empty")
     except Exception:

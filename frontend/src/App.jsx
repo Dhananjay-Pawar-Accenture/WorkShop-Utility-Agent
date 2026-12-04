@@ -189,8 +189,8 @@ function NewWorkshop({ mode, running, onStarted, onChangeMode }) {
         <input disabled={locked} type="file" accept="audio/*,video/*" onChange={(e) => setRecording(e.target.files[0] || null)} />
       </label>
       <label>
-        ...or transcript (.txt)
-        <input disabled={locked} type="file" accept=".txt" onChange={(e) => setTranscript(e.target.files[0] || null)} />
+        ...or transcript (.txt, .docx, .pdf, .vtt, .srt, .md)
+        <input disabled={locked} type="file" accept=".txt,.docx,.pdf,.vtt,.srt,.md" onChange={(e) => setTranscript(e.target.files[0] || null)} />
       </label>
       {isWorkshop && (
         <label>
