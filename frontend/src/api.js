@@ -42,3 +42,7 @@ export const deleteWorkshop = (id) =>
 export const claudeStatus = () => call("api/claude/status").then(json);
 export const claudeLogin = () => call("api/claude/login", { method: "POST" }).then(json);
 // SCOPE (disabled): export const listScopeItems = () => call("api/scope-items").then(json);
+
+export const getLogs = ({ limit = 200, level = "", runId = "" } = {}) =>
+  call(`api/logs?limit=${limit}&level=${encodeURIComponent(level)}&run_id=${encodeURIComponent(runId)}`).then(json);
+export const getLlmCalls = (limit = 100) => call(`api/logs/llm-calls?limit=${limit}`).then(json);

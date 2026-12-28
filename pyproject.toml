@@ -20,6 +20,8 @@ dependencies = [
   "python-pptx",
   "openpyxl",
   "pypdf",
+  "hdbcli",
+  "httpx",
 ]
 
 [project.optional-dependencies]

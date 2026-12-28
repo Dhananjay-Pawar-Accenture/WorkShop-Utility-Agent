@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { claudeLogin, claudeStatus, createWorkshop, deleteWorkshop, downloadOutput, getAnalysis, getWorkshop, /* SCOPE: listScopeItems, */ listWorkshops } from "./api.js";
+import { claudeLogin, claudeStatus, createWorkshop, deleteWorkshop, downloadOutput, getAnalysis, getLlmCalls, getLogs, getWorkshop, /* SCOPE: listScopeItems, */ listWorkshops } from "./api.js";
 import { authEnabled, msal, signIn, signOut } from "./auth.js";
 
 const RUNNING = ["created", "transcribing", "analysing", "generating"];
@@ -391,6 +391,112 @@ export default function App() {
   return <Main account={account} />;
 }
 
+function Logs() {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState("activity");
+  const [level, setLevel] = useState("");
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    (tab === "activity" ? getLogs({ level }) : getLlmCalls())
+      .then((d) => { setData(d); setError(""); })
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [tab, level]);
+
+  useEffect(() => {
+    if (!open) return;
+    setData(null);
+    load();
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [open, load]);
+
+  const t = data?.totals;
+  return (
+    <div className="card">
+      <div className="list-head">
+        <h2>Activity log</h2>
+        <button onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</button>
+      </div>
+      {open && (
+        <>
+          <div className="log-bar">
+            <button className={tab === "activity" ? "tab on" : "tab"} onClick={() => setTab("activity")}>Activity</button>
+            <button className={tab === "llm" ? "tab on" : "tab"} onClick={() => setTab("llm")}>AI calls</button>
+            {tab === "activity" && (
+              <select value={level} onChange={(e) => setLevel(e.target.value)}>
+                <option value="">All levels</option>
+                <option value="INFO">INFO</option>
+                <option value="ERROR">ERROR</option>
+              </select>
+            )}
+            <button onClick={load} disabled={loading}>{loading ? "Loading..." : "Refresh"}</button>
+            {data?.table && <small className="muted">Table {data.table}</small>}
+          </div>
+          {error && <p className="error">{error}</p>}
+          {data && !data.enabled && <p className="muted">{data.detail}</p>}
+          {t && (
+            <p className="muted">
+              {t.calls} calls · {t.input_tokens.toLocaleString()} in / {t.output_tokens.toLocaleString()} out tokens · {t.errors} errors
+            </p>
+          )}
+          {data?.enabled && tab === "activity" && (
+            <div className="log-scroll">
+              <table className="log-table">
+                <thead><tr><th>Time (UTC)</th><th>User</th><th>Level</th><th>Step</th><th>Message</th></tr></thead>
+                <tbody>
+                  {data.rows.map((r) => (
+                    <tr key={r.id} className={r.level === "ERROR" ? "err" : ""}>
+                      <td>{r.timestamp}</td>
+                      <td>{r.user}</td>
+                      <td><span className={`badge ${r.level === "ERROR" ? "failed" : "done"}`}>{r.level}</span></td>
+                      <td>{r.step}</td>
+                      <td>
+                        {r.message}
+                        {r.details && (
+                          <details><summary>Details</summary><pre>{r.details}</pre></details>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {!data.rows.length && <tr><td colSpan="5" className="muted">No log entries yet</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {data?.enabled && tab === "llm" && (
+            <div className="log-scroll">
+              <table className="log-table">
+                <thead><tr><th>Time (UTC)</th><th>Status</th><th>Model</th><th>In</th><th>Out</th><th>Cache read</th><th>Weighted</th><th>Duration</th><th>Error</th></tr></thead>
+                <tbody>
+                  {data.rows.map((r) => (
+                    <tr key={r.call_key} className={r.status >= 400 ? "err" : ""}>
+                      <td>{r.called_at}</td>
+                      <td>{r.status}</td>
+                      <td>{r.model_family}</td>
+                      <td>{r.input_tokens}</td>
+                      <td>{r.output_tokens}</td>
+                      <td>{r.cache_read_tokens}</td>
+                      <td>{r.weighted_tokens}</td>
+                      <td>{(r.duration_ms / 1000).toFixed(1)} s</td>
+                      <td>{r.error_type}</td>
+                    </tr>
+                  ))}
+                  {!data.rows.length && <tr><td colSpan="9" className="muted">No AI calls yet</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Main({ account }) {
   const [claude, setClaude] = useState(null);
   const [workshops, setWorkshops] = useState([]);
@@ -484,6 +590,8 @@ function Main({ account }) {
           {!visible.length && <li className="muted">None yet</li>}
         </ul>
       </div>
+
+      <Logs />
 
       {selected && <Detail id={selected} onClose={() => setSelected(null)} />}
     </div>

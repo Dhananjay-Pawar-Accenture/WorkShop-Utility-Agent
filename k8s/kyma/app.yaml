@@ -23,17 +23,23 @@ spec:
           ports: [{ containerPort: 8000 }]
           env:
             - { name: AICORE_KEY_FILE, value: /etc/aicore/key.json }
-            - { name: AICORE_RESOURCE_GROUP, value: default }
+            - { name: AICORE_RESOURCE_GROUP, value: growactivaite }   # same group as the other agents / llm-gateway
+            - { name: AICORE_DEPLOYMENT_ID, value: d349be3e437264cb }   # Claude Sonnet deployment (llm-gateway MODEL_MAP)
+            - { name: AICORE_MODEL_FAMILY, value: sonnet }
+            - { name: AGENT_NAME, value: workshop-agent }
+            - { name: HDI_CREDENTIALS_DIR, value: /etc/hdi }   # activity log + LLM_GATEWAY_CALLS in growActive-tools-hdi
             - { name: TRUST_FORWARDED_JWT, value: "true" }
             - { name: WHISPER_MODEL, value: small }
           volumeMounts:
             - { name: aicore-key, mountPath: /etc/aicore, readOnly: true }
+            - { name: hdi, mountPath: /etc/hdi, readOnly: true }
             - { name: data, mountPath: /data }
           readinessProbe: { httpGet: { path: /healthz, port: 8000 }, initialDelaySeconds: 5 }
           livenessProbe: { httpGet: { path: /healthz, port: 8000 }, initialDelaySeconds: 15, periodSeconds: 20 }
           resources: { requests: { cpu: 500m, memory: 1Gi }, limits: { cpu: "2", memory: 4Gi } }   # Whisper is heavy
       volumes:
         - { name: aicore-key, secret: { secretName: aicore-key, defaultMode: 288 } }   # 0440, readable via fsGroup
+        - { name: hdi, secret: { secretName: workshop-agent-hdi } }
         - { name: data, persistentVolumeClaim: { claimName: workshop-agent-data } }
 ---
 apiVersion: v1

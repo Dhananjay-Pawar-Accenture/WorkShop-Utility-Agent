@@ -3,6 +3,8 @@ import os
 import shutil
 import tempfile
 import threading
+import traceback
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
@@ -11,6 +13,7 @@ from fastapi.responses import FileResponse
 from workshop_agent.agent import claude_login
 # from workshop_agent.agent.enrich import parse_date  # only for the disabled meeting date input
 from workshop_agent.db import database as db
+from workshop_agent.db import hana
 from workshop_agent.pipeline import run_pipeline
 from workshop_agent.readers.documents import READERS, read_any
 from workshop_agent.server.auth import current_user
@@ -29,13 +32,26 @@ def _save(upload: UploadFile, folder: Path) -> Path:
     return dest
 
 
-def _job(name, recording, transcript, notes, folder, mode, workshop_id, meeting_date):
+def _who(claims: dict) -> str:
+    return str(claims.get("email") or claims.get("user_name") or claims.get("name") or claims.get("sub") or "")
+
+
+def _job(name, recording, transcript, notes, folder, mode, workshop_id, meeting_date, user=""):
+    run = str(uuid.uuid4())
+    hana.run_id.set(run)
+    hana.run_user.set(user)
     with _lock:
         try:
+            hana.log_event("INFO", "start", f"Run started: {name} ({mode})",
+                           {"workshop_id": workshop_id, "mode": mode,
+                            "files": [p.name for p in (recording, transcript, *notes) if p is not None]})
             run_pipeline(name, recording, transcript, notes, "", mode=mode, workshop_id=workshop_id,
                          meeting_date=meeting_date)
-        except Exception:
-            pass  # status is already set to "failed" in the DB
+            hana.log_event("INFO", "finish", f"Run finished: {name}", {"workshop_id": workshop_id})
+        except Exception as e:
+            # status is already set to "failed" in the DB
+            hana.log_event("ERROR", "finish", f"Run failed: {type(e).__name__}: {e}"[:5000],
+                           traceback.format_exc())
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -50,6 +66,7 @@ async def create_workshop(
     recording: UploadFile | None = File(None),
     transcript: UploadFile | None = File(None),
     notes: list[UploadFile] = File(default_factory=list),
+    claims: dict = Depends(current_user),
 ):
     if mode not in ("workshop", "meeting"):
         raise HTTPException(400, "mode must be 'workshop' or 'meeting'")
@@ -89,8 +106,29 @@ async def create_workshop(
     db.init_db()
     # Create the row now so a queued run is visible immediately (status 'created').
     wid = db.create_workshop(name, str(rec or tr or ""), "", mode, meeting_date)  # scope disabled: pass scope here
-    background.add_task(_job, name, rec, tr, note_paths, folder, mode, wid, meeting_date)
+    background.add_task(_job, name, rec, tr, note_paths, folder, mode, wid, meeting_date, _who(claims))
     return {"accepted": True, "id": wid}
+
+
+def _hana(fn, *a, **k):
+    if not hana.enabled():
+        return {"enabled": False, "detail": "HANA logging is not configured on this server.", "rows": []}
+    try:
+        return {"enabled": True, **fn(*a, **k)}
+    except Exception as e:
+        raise HTTPException(502, f"Could not read the log table: {type(e).__name__}: {e}"[:300])
+
+
+@router.get("/logs")
+def get_logs(limit: int = 200, level: str = "", run_id: str = ""):
+    """This agent's activity log (table AGENT_LOG_WORKSHOP_AGENT), newest first."""
+    return _hana(lambda: {"table": hana.LOG_TABLE, "rows": hana.list_logs(limit, level, run_id)})
+
+
+@router.get("/logs/llm-calls")
+def get_llm_calls(limit: int = 100):
+    """This agent's rows in the shared LLM_GATEWAY_CALLS table, with totals."""
+    return _hana(lambda: {"table": hana.CALLS_TABLE, **hana.list_llm_calls(limit)})
 
 
 @router.get("/claude/status")

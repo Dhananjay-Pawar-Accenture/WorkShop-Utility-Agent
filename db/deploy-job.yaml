@@ -1,0 +1,38 @@
+﻿# One-off: creates/updates this agent's log table in the shared HDI container (growActive-tools-hdi).
+# Only the files in db/src are deployed; hdi-deploy runs WITHOUT --auto-undeploy, so objects owned by
+# other agents are never touched.
+#   kubectl -n s4pc create configmap workshop-agent-hdi-src --from-file=db/src --from-file=deploy.js=db/deploy.js
+#   kubectl apply -f db/deploy-job.yaml
+#   kubectl -n s4pc logs job/workshop-agent-hdi-deploy ; kubectl -n s4pc delete job workshop-agent-hdi-deploy
+apiVersion: batch/v1
+kind: Job
+metadata: { namespace: s4pc, name: workshop-agent-hdi-deploy }
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata: { annotations: { sidecar.istio.io/inject: "false" } }
+    spec:
+      restartPolicy: Never
+      securityContext: { runAsNonRoot: true, runAsUser: 1000 }
+      containers:
+        - name: deploy
+          image: node:20-bookworm
+          env: [{ name: HOME, value: /tmp }, { name: npm_config_cache, value: /tmp/npm }]
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              mkdir -p /work/src && cp /dbsrc/.hdiconfig /dbsrc/*.hdbtable /work/src/ && cp /dbsrc/deploy.js /work/deploy.js
+              cd /work && npm init -y >/dev/null && npm install --silent @sap/hdi-deploy @sap/hana-client
+              node deploy.js
+          volumeMounts:
+            - { name: work, mountPath: /work }
+            - { name: dbsrc, mountPath: /dbsrc, readOnly: true }
+            - { name: hdi, mountPath: /etc/hdi, readOnly: true }
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: "1", memory: 1Gi } }
+      volumes:
+        - { name: work, emptyDir: {} }
+        - { name: dbsrc, configMap: { name: workshop-agent-hdi-src } }
+        - { name: hdi, secret: { secretName: workshop-agent-hdi } }

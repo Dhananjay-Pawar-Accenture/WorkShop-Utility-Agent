@@ -11,6 +11,7 @@ import time
 import httpx
 
 from workshop_agent.agent.claude_login import parse_json
+from workshop_agent.db import hana
 
 _token: tuple[str, float] = ("", 0.0)
 _deployment_url: str | None = None
@@ -61,15 +62,41 @@ def _find_deployment(key: dict) -> str:
 
 
 def ask(prompt: str, system: str, timeout: int = 600) -> str:
-    key = _key()
+    """One model call; every call (also failures) is recorded in the shared LLM_GATEWAY_CALLS table."""
+    started = time.time()
+    status, error, usage, dep = 0, None, {}, ""
+    try:
+        key = _key()
+        url = _find_deployment(key).rstrip("/")
+        dep = url.split("/")[-1]
+        text, status, usage = _invoke(key, url, prompt, system, timeout)
+        return text
+    except Exception as e:
+        error = type(e).__name__
+        status = status or (getattr(e, "status", 0) or 500)
+        raise
+    finally:
+        hana.record_llm_call(status=status or 200, duration_ms=int((time.time() - started) * 1000),
+                             error_type=error, usage=usage, resource_group=os.getenv("AICORE_RESOURCE_GROUP", "default"),
+                             deployment_id=dep, model_family=os.getenv("AICORE_MODEL_FAMILY", "sonnet"))
+
+
+class _HttpError(RuntimeError):
+    def __init__(self, status: int, text: str):
+        super().__init__(f"AI Core returned {status}: {text[:300]}")
+        self.status = status
+
+
+def _invoke(key: dict, url: str, prompt: str, system: str, timeout: int) -> tuple[str, int, dict]:
     body = {"anthropic_version": "bedrock-2023-05-31",
             "max_tokens": int(os.getenv("AICORE_MAX_TOKENS", "16000")),
             "system": system,
             "messages": [{"role": "user", "content": prompt}]}
-    r = httpx.post(_find_deployment(key).rstrip("/") + "/invoke", json=body, headers=_headers(key), timeout=timeout)
+    r = httpx.post(url + "/invoke", json=body, headers=_headers(key), timeout=timeout)
     if r.status_code >= 400:
-        raise RuntimeError(f"AI Core returned {r.status_code}: {r.text[:300]}")
-    return "".join(b.get("text", "") for b in r.json().get("content", []))
+        raise _HttpError(r.status_code, r.text)
+    d = r.json()
+    return "".join(b.get("text", "") for b in d.get("content", [])), r.status_code, d.get("usage") or {}
 
 
 def ask_json(prompt: str, system: str) -> dict:

@@ -1,0 +1,5 @@
+﻿# Own binding to the shared HANA HDI container (growActive-tools-hdi). The instance itself is shared: never edit or delete it.
+apiVersion: services.cloud.sap.com/v1
+kind: ServiceBinding
+metadata: { namespace: s4pc, name: growactive-tools-hdi-workshop-agent }
+spec: { serviceInstanceName: growactive-tools-hdi, secretName: workshop-agent-hdi }

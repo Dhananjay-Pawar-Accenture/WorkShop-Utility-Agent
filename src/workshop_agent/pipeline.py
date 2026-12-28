@@ -6,6 +6,7 @@ from workshop_agent.agent.analyze import analyze
 from workshop_agent.agent.enrich import enrich, parse_date
 from workshop_agent.agent.meeting_date import detect
 from workshop_agent.db import database as db
+from workshop_agent.db import hana
 from workshop_agent.navigator import get_navigator, parse_scope_ids, scope_context
 from workshop_agent.outputs.build_docs import build_all
 from workshop_agent.readers.documents import read_any
@@ -42,6 +43,7 @@ def run_pipeline(
             from workshop_agent.tools.transcribe import transcribe
 
             db.set_status(wid, "transcribing")
+            hana.log_event("INFO", "progress", "Status: transcribing")
             transcript = transcribe(recording)
         else:
             raise ValueError("Provide a recording or a transcript file")
@@ -51,6 +53,7 @@ def run_pipeline(
         scope = _scope_text(scope_text)
 
         db.set_status(wid, "analysing")
+        hana.log_event("INFO", "progress", "Status: analysing")
         if analysis_file:
             analysis = json.loads(Path(analysis_file).read_text(encoding="utf-8"))
             analysis.setdefault("mode", mode)
@@ -69,6 +72,7 @@ def run_pipeline(
         db.save_analysis(wid, analysis)
 
         db.set_status(wid, "generating")
+        hana.log_event("INFO", "progress", "Status: generating")
         paths = build_all(analysis, f"workshop_{wid}")
         for p in paths:
             db.add_output(wid, p.suffix.lstrip("."), str(p))
