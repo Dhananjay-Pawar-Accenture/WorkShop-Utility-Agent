@@ -1,0 +1,50 @@
+﻿apiVersion: v1
+kind: PersistentVolumeClaim        # SQLite database, uploads and generated files
+metadata: { namespace: s4pc, name: workshop-agent-data }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 10Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { namespace: s4pc, name: workshop-agent, labels: { app: workshop-agent } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }     # RWO volume + SQLite: never two pods at once
+  selector: { matchLabels: { app: workshop-agent } }
+  template:
+    metadata: { labels: { app: workshop-agent } }
+    spec:
+      imagePullSecrets: [{ name: dockerregistry-config }]
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000 }
+      containers:
+        - name: app
+          image: localhost:32137/workshop-agent:latest
+          ports: [{ containerPort: 8000 }]
+          env:
+            - { name: AICORE_KEY_FILE, value: /etc/aicore/key.json }
+            - { name: AICORE_RESOURCE_GROUP, value: default }
+            - { name: TRUST_FORWARDED_JWT, value: "true" }
+            - { name: WHISPER_MODEL, value: small }
+          volumeMounts:
+            - { name: aicore-key, mountPath: /etc/aicore, readOnly: true }
+            - { name: data, mountPath: /data }
+          readinessProbe: { httpGet: { path: /healthz, port: 8000 }, initialDelaySeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: 8000 }, initialDelaySeconds: 15, periodSeconds: 20 }
+          resources: { requests: { cpu: 500m, memory: 1Gi }, limits: { cpu: "2", memory: 4Gi } }   # Whisper is heavy
+      volumes:
+        - { name: aicore-key, secret: { secretName: aicore-key, defaultMode: 288 } }   # 0440, readable via fsGroup
+        - { name: data, persistentVolumeClaim: { claimName: workshop-agent-data } }
+---
+apiVersion: v1
+kind: Service
+metadata: { namespace: s4pc, name: workshop-agent }
+spec: { selector: { app: workshop-agent }, ports: [{ port: 8000, targetPort: 8000 }] }
+---
+apiVersion: networking.k8s.io/v1      # only this agent's approuter may reach it
+kind: NetworkPolicy
+metadata: { namespace: s4pc, name: workshop-agent-ingress }
+spec:
+  podSelector: { matchLabels: { app: workshop-agent } }
+  policyTypes: [Ingress]
+  ingress: [{ from: [{ podSelector: { matchLabels: { app: workshop-agent-approuter } } }], ports: [{ port: 8000, protocol: TCP }] }]

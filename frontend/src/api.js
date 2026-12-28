@@ -17,14 +17,14 @@ const json = async (res) => {
   return res.json();
 };
 
-export const listWorkshops = () => call("/api/workshops").then(json);
-export const getWorkshop = (id) => call(`/api/workshops/${id}`).then(json);
-export const getAnalysis = (id) => call(`/api/workshops/${id}/analysis`).then(json);
-export const createWorkshop = (form) => call("/api/workshops", { method: "POST", body: form }).then(json);
+export const listWorkshops = () => call("api/workshops").then(json);
+export const getWorkshop = (id) => call(`api/workshops/${id}`).then(json);
+export const getAnalysis = (id) => call(`api/workshops/${id}/analysis`).then(json);
+export const createWorkshop = (form) => call("api/workshops", { method: "POST", body: form }).then(json);
 
 // Plain <a href> can't send the bearer token, so fetch the file and save it from a blob.
 export async function downloadOutput(wid, oid, filename) {
-  const res = await call(`/api/workshops/${wid}/outputs/${oid}`);
+  const res = await call(`api/workshops/${wid}/outputs/${oid}`);
   if (!res.ok) throw new Error("Download failed");
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
@@ -35,10 +35,10 @@ export async function downloadOutput(wid, oid, filename) {
 }
 
 export const deleteWorkshop = (id) =>
-  call(`/api/workshops/${id}`, { method: "DELETE" }).then((res) => {
+  call(`api/workshops/${id}`, { method: "DELETE" }).then((res) => {
     if (!res.ok) throw new Error(res.status === 409 ? "Still running" : "Delete failed");
   });
 
-export const claudeStatus = () => call("/api/claude/status").then(json);
-export const claudeLogin = () => call("/api/claude/login", { method: "POST" }).then(json);
-// SCOPE (disabled): export const listScopeItems = () => call("/api/scope-items").then(json);
+export const claudeStatus = () => call("api/claude/status").then(json);
+export const claudeLogin = () => call("api/claude/login", { method: "POST" }).then(json);
+// SCOPE (disabled): export const listScopeItems = () => call("api/scope-items").then(json);

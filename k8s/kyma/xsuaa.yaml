@@ -1,0 +1,22 @@
+﻿apiVersion: services.cloud.sap.com/v1
+kind: ServiceInstance
+metadata: { namespace: s4pc, name: workshop-agent-xsuaa }
+spec:
+  serviceOfferingName: xsuaa
+  servicePlanName: application
+  externalName: workshop-agent-xsuaa
+  parameters:
+    xsappname: workshop-agent
+    tenant-mode: dedicated
+    scopes: [{ name: "$XSAPPNAME.User", description: "Use workshop-agent" }]
+    role-templates: [{ name: User, scope-references: ["$XSAPPNAME.User"] }]
+    role-collections: [{ name: Z_WorkshopAgent_User, role-template-references: ["$XSAPPNAME.User"] }]
+    oauth2-configuration:
+      credential-types: [binding-secret]
+      token-validity: 3600
+      redirect-uris: ["https://workshop-agent.a0967b4.kyma.ondemand.com/**"]
+---
+apiVersion: services.cloud.sap.com/v1
+kind: ServiceBinding
+metadata: { namespace: s4pc, name: workshop-agent-xsuaa }
+spec: { serviceInstanceName: workshop-agent-xsuaa, secretName: workshop-agent-xsuaa }

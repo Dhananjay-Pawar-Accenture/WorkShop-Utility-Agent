@@ -144,9 +144,26 @@ def _analyze_with_login(transcript: str, scope_items: str, notes: str, mode: str
     return {**claude_login.ask_json(prompt, system, settings.claude_login_model), "mode": mode}
 
 
+def _analyze_with_aicore(transcript: str, scope_items: str, notes: str, mode: str) -> dict:
+    """SAP AI Core (Kyma deployment): same JSON-reply approach as the Claude login path."""
+    from workshop_agent.agent import aicore
+
+    schema = json.dumps(TOOLS[mode]["input_schema"], indent=1)
+    prompt = (
+        build_user_message(transcript, scope_items, notes, _scope_catalogue() if mode == "workshop" else "")
+        + "\n\nReturn ONLY one JSON object (no preamble, no code fences) that follows this JSON schema "
+        "exactly, with every required key present:\n" + schema
+    )
+    system = SYSTEMS[mode].replace("Call the record_analysis tool exactly once with the full result.",
+                                   "Reply with the full result as one JSON object.")
+    return {**aicore.ask_json(prompt, system), "mode": mode}
+
+
 def analyze(transcript: str, scope_items: str = "", notes: str = "", mode: str = "workshop") -> dict:
     if mode not in TOOLS:
         raise ValueError(f"Unknown mode: {mode}")
+    if os.getenv("AICORE_KEY_FILE"):
+        return _analyze_with_aicore(transcript, scope_items, notes, mode)
     if not os.getenv("ANTHROPIC_API_KEY"):
         return _analyze_with_login(transcript, scope_items, notes, mode)
     client = anthropic.Anthropic()

@@ -93,6 +93,10 @@ def create_app(base_url: str | None = None) -> FastAPI:
     from .api import router as api_router
 
     app.include_router(api_router)
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz():
+        return {"status": "ok"}
     app.add_middleware(
         CORSMiddleware,
         allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173").split(","),
@@ -111,13 +115,19 @@ def create_app(base_url: str | None = None) -> FastAPI:
                 )
         return await call_next(request)
 
+    dist = os.getenv("FRONTEND_DIST")  # built React UI, served from the same port (Kyma image)
+    if dist and os.path.isdir(dist):
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/", StaticFiles(directory=dist, html=True), name="ui")  # last: API routes win
+
     return app
 
 
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(create_app(), host="127.0.0.1", port=int(os.getenv("WORKSHOP_API_PORT", "8000")))
+    uvicorn.run(create_app(), host=os.getenv("WORKSHOP_API_HOST", "127.0.0.1"), port=int(os.getenv("WORKSHOP_API_PORT", "8000")))
 
 
 if __name__ == "__main__":

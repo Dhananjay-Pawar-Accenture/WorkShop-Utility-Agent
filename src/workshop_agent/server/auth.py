@@ -25,6 +25,15 @@ def _client(tenant: str) -> jwt.PyJWKClient:
 
 
 def current_user(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
+    if os.getenv("TRUST_FORWARDED_JWT") == "true":
+        # Kyma: the XSUAA approuter has already authenticated the user and forwards their JWT. A
+        # NetworkPolicy lets only that approuter reach this pod, so the token is read, not re-verified.
+        if not creds:
+            raise HTTPException(401, "Missing bearer token")
+        try:
+            return jwt.decode(creds.credentials, options={"verify_signature": False})
+        except Exception:
+            raise HTTPException(401, "Invalid token")
     tenant, client_id = _config()
     if not tenant:
         return {"sub": "dev", "name": "Local dev"}

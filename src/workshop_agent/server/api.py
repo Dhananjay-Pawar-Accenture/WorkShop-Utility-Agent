@@ -95,6 +95,8 @@ async def create_workshop(
 
 @router.get("/claude/status")
 def claude_status():
+    if os.getenv("AICORE_KEY_FILE"):
+        return {"loggedIn": True, "detail": "Using SAP AI Core"}
     if os.getenv("ANTHROPIC_API_KEY"):
         return {"loggedIn": True, "detail": "Using the server's ANTHROPIC_API_KEY"}
     return claude_login.status()
